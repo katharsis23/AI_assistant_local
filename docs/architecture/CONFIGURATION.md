@@ -11,6 +11,6 @@ Illustrative configuration groups (not a finalized schema):
 - `database`: provider (SQLite default), local path.
 - `rag`: embedding provider/model, vector storage configuration, retrieval limits.
 - `context`: history and context budget.
-- `tools`: enabled tools, iteration limit, Markdown output directory.
+- `tools`: enabled built-in tools (`enabled`), separately distributed tool modules (`modules`), iteration limit and Markdown output directory.
 
 LLM, DB and RAG ship in the default configuration. Whether explicitly disabling RAG is supported remains open. Keep secrets out of committed files and logs; document configuration precedence once file format is selected. Invalid provider names or settings must fail clearly.

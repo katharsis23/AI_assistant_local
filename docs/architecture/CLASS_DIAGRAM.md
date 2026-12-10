@@ -167,11 +167,10 @@ class Assistant
 <<facade>> Assistant
 
 class ChatPipeline {
-    -max_tool_iterations int
+    -max_iterations int          # from tools.max_iterations
     +run(request ChatRequest) ChatResult
     -load_state(request ChatRequest) ChatState
-    -generate_with_tools(llm_request LLMRequest, state ChatState) GenerationOutcome
-    -persist_and_index(state ChatState, outcome GenerationOutcome) StoredMessage
+    -generate_with_tools(request LLMRequest, chat_id str, context ToolContext) tuple
 }
 
 class ContextBuilder {
@@ -450,34 +449,53 @@ class Tool {
     +name str
     +description str
     +args_model type~BaseModel~
-    +execute(args BaseModel) ToolResult
+    +execute(args BaseModel, context ToolContext) ToolResult
 }
 <<Protocol>> Tool
-class MarkdownWriterTool {
-    -output_dir Path
+class ToolContext {
+    +settings Settings
+    +persona_id Optional~str~
+    +remember(text str, persona_id Optional~str~) MemoryEntry
 }
+class MarkdownWriterTool
 class RememberFactTool
 Tool <|.. MarkdownWriterTool
 Tool <|.. RememberFactTool
-RememberFactTool --> MemoryService
+Tool ..> ToolContext : uses capabilities
 
 class ToolRegistry {
     +register(tool Tool) None
+    +register_all(tools Iterable~Tool~) None
     +get(name str) Optional~Tool~
     +specs() list~ToolSpec~
 }
 class ToolExecutor {
-    +execute(call ToolCall) ToolResult
+    +execute(call ToolCall, context ToolContext) ToolResult
 }
 ToolExecutor --> ToolRegistry
 ToolRegistry o-- Tool
+
+class ToolModule {
+    +TOOLS Sequence~Tool~
+}
+ToolModule ..> Tool : exports
+
+class ToolLoader {
+    +build_tools(settings ToolsSettings, factories Mapping~ToolName, ToolFactory~) list~Tool~
+    +load_tools(module_paths Sequence~str~) list~Tool~
+    +validate_tool(tool object, source str) None
+}
+ToolLoader ..> ToolModule : imports
+ToolLoader ..> ToolRegistry : builds tools for
+ToolLoader ..> ToolName : resolves
 ```
 
 Notes:
 
 - `Retriever` has **no generation method**. See §8.
 - `index_turn` takes already stored messages so the index can use message IDs for deduplication (`MEMORY.md`).
-- `ToolRegistry` holds tool instances; `LLM_REGISTRY`, `DATABASE_REGISTRY` and `RETRIEVER_REGISTRY` hold *factories* for providers. They are deliberately separate.
+- `ToolRegistry` holds tool instances; `LLM_REGISTRY`, `DATABASE_REGISTRY`, `RETRIEVER_REGISTRY` and `TOOLS_REGISTRY` hold *factories*. Providers take the settings; tools take nothing, because every capability they may use arrives in the per-turn `ToolContext` (ADR-020).
+- Tools depend on `ToolContext` only, never on `DatabaseController`, `MemoryService` or an LLM. That single narrow surface is what makes a tool package distributable: a module exports `TOOLS: Sequence[Tool]` and imports nothing but `assistant/tools/api.py`.
 
 ---
 
@@ -588,7 +606,8 @@ src/assistant/
 │   ├── service.py             # MemoryService
 │   └── rag_adapter.py         # RagRetriever (thin wrapper over the RAG library)
 ├── tools/
-│   ├── protocol.py            # Tool, ToolResult
+│   ├── api.py                 # Tool, ToolContext, ToolResult (the external tool API)
+│   ├── loader.py              # build_tools, load_tools, validate_tool
 │   ├── registry.py            # ToolRegistry, ToolExecutor
 │   ├── markdown_writer.py
 │   └── remember.py
@@ -596,6 +615,8 @@ src/assistant/
     └── qt/
         └── bridge.py          # QmlBridge (the only module that imports Qt)
 qml/                           # QML client
+scripts/
+└── precommit.sh               # runs hook tooling from .venv, Poetry or nix-shell
 tests/
 ├── fakes.py                   # FakeLLMProvider, InMemoryRetriever, InMemoryDatabase, FakeTool
 ├── test_architecture.py       # import rules from §1 (optional)
@@ -645,14 +666,14 @@ Tests to add in the library: filter by metadata, delete by id and by filter, emp
 | LLM provider | a class with `generate()` plus its Pydantic config model | one `register()` line in `bootstrap.register_builtin()` |
 | Database backend | a `DatabaseProvider` implementation | one `register()` line |
 | Retriever backend | a `Retriever` implementation | one `register()` line |
-| Tool | a `Tool` implementation | one `register()` line and the name in `tools.enabled` |
+| Tool | a class with `name`, `description`, `args_model`, `execute(args, context)` | the built-in name in `tools.enabled`, or its module path in `tools.modules` for a separate package |
 | New context content (notes, documents, calendar, ...) | a `ContextSource` | register it in the builder's source list |
 | New client (CLI, web, mobile bridge) | an adapter that calls `assistant.api` | nothing in the core |
 
 Principles:
 
 - Existing code (`ChatPipeline`, `ContextBuilder`, `Assistant`) is not edited when a new provider, tool or context source appears.
-- Registration is **explicit** (a dict entry in `bootstrap.py`), not an import side effect. Dynamic discovery (Python entry points) can be added later behind the same registries without changing callers.
+- Registration is **explicit** (a dict entry in `bootstrap.py`), not an import side effect. Tools go one step further: a separately distributed package is loaded because `tools.modules` names its import path, so nothing is imported or executed unless the configuration asks for it. Dynamic discovery (Python entry points) can be added later behind the same registries without changing callers.
 - Add a seam only where a second implementation is plausible: the five Protocols above plus `ContextSource`. Do not add more (`DEV_RULES` rule 6).
 - Extension points to document in the thesis: the table above is effectively the "extension contract" required by the Manifesto.
 
@@ -703,7 +724,7 @@ Principles:
 | 2 | `persistence/*`, CRUD in `Assistant` | chats and personas persist; empty history works |
 | 3 | RAG library changes (§8), `memory/*`, `core/context.py` | recall, index, delete tested with `InMemoryRetriever`, then with the real library |
 | 4 | `core/expression.py`, persona expressions | invalid or missing expression falls back safely |
-| 5 | `tools/*`, tool loop | loop limit, unknown tool, path-escape tests pass |
+| 5 | `tools/api.py`, `tools/loader.py`, `tools/registry.py`, built-in tools, tool loop | loop limit, unknown tool, duplicate name, bad module and path-escape tests pass |
 | 6 | Freeze `assistant.api`; `adapters/qt/bridge.py`, QML client | full chat flow and Markdown creation through the UI; core still tested without Qt |
 
 Time estimate (my guess, not a measurement): steps 0 to 2 are small, steps 3 and 6 carry the risk (unknown RAG internals, Qt and asyncio integration). Because each step ends with a working vertical slice, you can stop after any step with something demonstrable.

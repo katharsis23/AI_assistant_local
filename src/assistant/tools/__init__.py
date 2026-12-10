@@ -1,6 +1,13 @@
-"""Tools: contract, registry/executor and built-in tools."""
+"""Tools: unified API, registry/executor, module loading and built-ins."""
 
-from assistant.tools.protocol import Tool, ToolResult
+from assistant.tools.api import RememberFact, Tool, ToolContext, ToolResult
 from assistant.tools.registry import ToolExecutor, ToolRegistry
 
-__all__ = ["Tool", "ToolExecutor", "ToolRegistry", "ToolResult"]
+__all__ = [
+    "RememberFact",
+    "Tool",
+    "ToolContext",
+    "ToolExecutor",
+    "ToolRegistry",
+    "ToolResult",
+]

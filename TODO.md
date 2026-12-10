@@ -11,17 +11,18 @@ Unchecked items are planned, not implementation claims.
 - [x] Replace the generic `Registry[T]` with enum-keyed registries (`LLM_REGISTRY`, `DATABASE_REGISTRY`, `RETRIEVER_REGISTRY`) and `create_*` lookups (ADR-019).
 - [x] Make the token estimator English-focused (whitespace-normalised `ceil(chars / 4)`).
 - [ ] Calibrate the token estimator against the configured model's tokenizer; count tool schemas in the budget.
-- [ ] Add `TOOLS_REGISTRY` with a `ToolContext` (settings + memory) once the tool loop exists; validate `tools.enabled` and warn on unknown tool names.
+- [x] Add `TOOLS_REGISTRY` with a `ToolContext` (settings + persona + narrow capabilities) and a bounded tool loop; `tools.enabled` is validated and unknown names raise `ConfigError` (ADR-020).
+- [ ] Ship an example externally distributed tool package against the `TOOLS` module contract; version `assistant.tools.api`.
 - [ ] Implement concrete providers (Ollama, remote LLM, SQLite, RAG adapter) and the tool loop.
 - [ ] Move the default config file to `$XDG_CONFIG_HOME/assistant/config.json` (see `settings.py` note).
-- [ ] Extend the pre-commit hook with ruff, mypy and pytest (it currently checks whitespace only).
+- [x] Extend the pre-commit hook with ruff, mypy and pytest; hooks resolve the environment via `scripts/precommit.sh` and skip `docs/` for whitespace.
 
 ## MVP vertical slices
 - [ ] Transport-independent async facade with Ollama; add one remote adapter.
 - [ ] SQLite provider, factory and controller; chat/persona persistence.
 - [ ] Adapt RAG retrieval and text ingestion; implement context and memory.
 - [ ] Persona personality and expression mapping/trigger.
-- [ ] Bounded tool calling and Markdown writer.
+- [x] Bounded tool calling and Markdown writer.
 - [ ] Thin FastAPI adapter and QML client; memory inspection/deletion.
 - [ ] Model/prompt experiments, Linux/NixOS verification and AI usage documentation.
 

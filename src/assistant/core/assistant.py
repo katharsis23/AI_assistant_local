@@ -6,6 +6,8 @@ models. Errors are typed exceptions with stable codes.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from assistant.config.settings import Settings
 from assistant.core.context import (
     ContextBuilder,
@@ -29,6 +31,7 @@ from assistant.models import (
 )
 from assistant.persistence.controller import DatabaseController
 from assistant.persistence.protocol import DatabaseProvider
+from assistant.tools.api import Tool, ToolContext
 from assistant.tools.registry import ToolExecutor, ToolRegistry
 
 
@@ -42,6 +45,7 @@ class Assistant:
         llm: LLMProvider,
         database: DatabaseProvider,
         retriever: Retriever,
+        tools: Sequence[Tool] = (),
     ) -> None:
         self._settings = settings
         self._llm = llm
@@ -49,8 +53,9 @@ class Assistant:
         self._retriever = retriever
         self._controller = DatabaseController(database)
         self._memory = MemoryService(retriever, settings.rag)
-        self._tools = ToolRegistry()
-        self._tool_executor = ToolExecutor(self._tools)
+        self._tool_registry = ToolRegistry()
+        self._tool_registry.register_all(tools)
+        self._tool_executor = ToolExecutor(self._tool_registry)
         self._expression = ExpressionResolver()
         self._context = ContextBuilder(
             sources=[PersonaSource(), HistorySource()],
@@ -63,7 +68,9 @@ class Assistant:
             memory=self._memory,
             llm=llm,
             context_builder=self._context,
-            tool_registry=self._tools,
+            tool_registry=self._tool_registry,
+            tool_executor=self._tool_executor,
+            tool_context=self._tool_context,
             expression_resolver=self._expression,
             settings=settings,
         )
@@ -99,6 +106,18 @@ class Assistant:
         return await self._controller.list_memory_entries(persona_id)
 
     async def remember(self, text: str, persona_id: str | None = None) -> MemoryEntry:
+        return await self._remember_fact(text, persona_id)
+
+    def _tool_context(self, persona_id: str | None) -> ToolContext:
+        """Build the capabilities handed to every tool call of one chat turn."""
+        return ToolContext(
+            settings=self._settings,
+            remember=self._remember_fact,
+            persona_id=persona_id,
+        )
+
+    async def _remember_fact(self, text: str, persona_id: str | None) -> MemoryEntry:
+        """Remember-a-fact use case shared by the facade and the tool API."""
         entry = await self._memory.remember_fact(text, persona_id)
         return await self._controller.save_memory_entry(entry)
 

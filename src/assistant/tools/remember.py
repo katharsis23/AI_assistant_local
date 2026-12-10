@@ -1,31 +1,31 @@
-"""Explicit remember-fact tool (skeleton).
+"""Explicit remember-fact tool (``TOOLS.md``).
 
-TODO(CLASS_DIAGRAM §12 step 5): persist the fact and index it through
-:class:`~assistant.memory.service.MemoryService`.
+The tool reaches memory only through :class:`~assistant.tools.api.ToolContext`,
+which scopes the fact to the persona of the current chat turn. Persisting the
+fact is the core's job, so the tool stays independent of storage details.
 """
 
 from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
-from assistant.memory.service import MemoryService
-from assistant.tools.protocol import Tool, ToolResult
+from assistant.tools.api import Tool, ToolContext, ToolResult
 
 
 class RememberFactArgs(BaseModel):
-    text: str = Field(..., description="Fact to remember.")
-    persona_id: str | None = Field(default=None, description="Optional persona scope.")
+    text: str = Field(..., min_length=1, description="Fact to remember.")
 
 
 class RememberFactTool(Tool):
     name = "remember_fact"
-    description = "Store an explicit fact in long-term memory."
+    description = "Store an explicit fact in the current persona's long-term memory."
     args_model = RememberFactArgs
 
-    def __init__(self, memory: MemoryService) -> None:
-        self._memory = memory
+    async def execute(self, args: BaseModel, context: ToolContext) -> ToolResult:
+        parsed = RememberFactArgs.model_validate(args)
+        text = parsed.text.strip()
+        if not text:
+            return ToolResult(ok=False, error="The fact text must not be blank.")
 
-    async def execute(self, args: BaseModel) -> ToolResult:
-        raise NotImplementedError(
-            "RememberFactTool.execute is pending (CLASS_DIAGRAM §12 step 5)."
-        )
+        entry = await context.remember(text, context.persona_id)
+        return ToolResult(ok=True, output=f"Remembered fact {entry.id}: {entry.text}")

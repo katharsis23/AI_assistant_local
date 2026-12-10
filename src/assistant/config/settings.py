@@ -55,6 +55,7 @@ class ContextSettings(BaseModel):
 
 class ToolsSettings(BaseModel):
     enabled: list[str] = Field(default_factory=list)
+    modules: list[str] = Field(default_factory=list)
     max_iterations: int = 4
     markdown_output_dir: Path = Path("data/notes")
 

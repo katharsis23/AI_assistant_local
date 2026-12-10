@@ -19,6 +19,7 @@ from assistant.errors import ConfigError
 from assistant.llm.protocol import LLMProvider
 from assistant.memory.protocol import Retriever
 from assistant.persistence.protocol import DatabaseProvider
+from assistant.tools.api import Tool
 
 
 class LLMProviderName(StrEnum):
@@ -40,9 +41,19 @@ class RetrieverName(StrEnum):
     rag = "rag"
 
 
+class ToolName(StrEnum):
+    """Built-in tool names accepted by ``tools.enabled``."""
+
+    remember_fact = "remember_fact"
+    write_markdown = "write_markdown"
+
+
 LLMFactory = Callable[[Settings], LLMProvider]
 DatabaseFactory = Callable[[Settings], DatabaseProvider]
 RetrieverFactory = Callable[[Settings], Retriever]
+# Tools need no constructor arguments: everything they may use arrives in
+# ``ToolContext`` for the current turn (``tools/api.py``).
+ToolFactory = Callable[[], Tool]
 
 
 def create_llm(

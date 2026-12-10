@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel
 
+from assistant.config.settings import Settings, load_settings
 from assistant.llm.protocol import LLMCapabilities, LLMRequest, LLMResponse
 from assistant.models import (
     Chat,
@@ -18,22 +19,32 @@ from assistant.models import (
     Role,
     StoredMessage,
 )
-from assistant.tools.protocol import ToolResult
+from assistant.tools.api import ToolContext, ToolResult
 
 
 class FakeLLMProvider:
-    """Returns a fixed reply and records the requests it receives."""
+    """Returns a scripted sequence (or a fixed reply) and records requests."""
 
-    def __init__(self, reply: str = "hello") -> None:
+    def __init__(
+        self,
+        reply: str = "hello",
+        *,
+        script: Sequence[LLMResponse] | None = None,
+        tool_calling: bool = False,
+    ) -> None:
         self.reply = reply
+        self.script: list[LLMResponse] = list(script or [])
+        self.tool_calling = tool_calling
         self.requests: list[LLMRequest] = []
 
     @property
     def capabilities(self) -> LLMCapabilities:
-        return LLMCapabilities(tool_calling=False)
+        return LLMCapabilities(tool_calling=self.tool_calling)
 
     async def generate(self, request: LLMRequest) -> LLMResponse:
         self.requests.append(request)
+        if self.script:
+            return self.script.pop(0)
         return LLMResponse(message=Message(role=Role.assistant, content=self.reply))
 
     async def aclose(self) -> None:
@@ -157,12 +168,34 @@ class EchoArgs(BaseModel):
 
 
 class EchoTool:
-    """Minimal tool used to exercise the registry/executor."""
+    """Minimal tool used to exercise the registry, executor and tool loop."""
 
     name = "echo"
     description = "Echo the given text."
     args_model = EchoArgs
 
-    async def execute(self, args: BaseModel) -> ToolResult:
-        assert isinstance(args, EchoArgs)
-        return ToolResult(ok=True, output=args.text)
+    async def execute(self, args: BaseModel, context: ToolContext) -> ToolResult:
+        parsed = EchoArgs.model_validate(args)
+        return ToolResult(ok=True, output=parsed.text)
+
+
+def make_tool_context(
+    *,
+    settings: Settings | None = None,
+    persona_id: str | None = "p1",
+    remembered: list[tuple[str, str | None]] | None = None,
+) -> ToolContext:
+    """Build a ``ToolContext`` whose ``remember`` capability records its calls."""
+    calls: list[tuple[str, str | None]] = [] if remembered is None else remembered
+
+    async def remember(text: str, scoped_persona_id: str | None) -> MemoryEntry:
+        calls.append((text, scoped_persona_id))
+        return MemoryEntry(
+            id=f"fact-{uuid4().hex}", persona_id=scoped_persona_id, text=text
+        )
+
+    return ToolContext(
+        settings=settings or load_settings(),
+        remember=remember,
+        persona_id=persona_id,
+    )

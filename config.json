@@ -28,6 +28,7 @@
   },
   "tools": {
     "enabled": [],
+    "modules": [],
     "max_iterations": 4,
     "markdown_output_dir": "data/notes"
   }

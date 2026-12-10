@@ -23,6 +23,7 @@
 | ADR-017 | Memory inspection/deletion UI; editing desirable | Proposed | Pending | No |
 | ADR-018 | FastAPI remains the transport adapter in this repository; the RAG library project (consumed as a library) exposes a retrieval-only API | Accepted | Pending | Yes |
 | ADR-019 | Enum-keyed provider registries with factory lookups instead of a generic `Registry[T]` | Accepted | Pending | Yes |
+| ADR-020 | Unified tool API (`Tool`/`ToolContext`/`ToolResult`) and tools distributed as independent `TOOLS` modules | Accepted | Pending | Yes |
 
 Accepted means a stated project direction, not a claim of implementation. For substantial decisions, create a separate file under `docs/decisions/` and link it here.
 
@@ -32,7 +33,11 @@ This repository uses **FastAPI** as a thin transport adapter over the transport-
 
 ### ADR-019 note
 
-Provider names are plain `StrEnum`s (`LLMProviderName`, `DatabaseProviderName`, `RetrieverName`) and a registry is an ordinary dict in `src/assistant/bootstrap.py` (`LLM_REGISTRY`, `DATABASE_REGISTRY`, `RETRIEVER_REGISTRY`) mapping each name to a `Callable[[Settings], Provider]`. The generic `Registry[T]` class was removed: the enum documents the accepted names, the dict literal is the registration, and `create_llm` / `create_database` / `create_retriever` keep the EC-01 behaviour of raising `ConfigError` listing the registered names. A `TOOLS_REGISTRY` is deferred until the tool loop, because `RememberFactTool` needs the `MemoryService` (a small `ToolContext`); see `TODO.md`. Provider-name enums are the single source of truth for configuration: `config.json` values must match an enum member or startup fails with `ConfigError`.
+Provider names are plain `StrEnum`s (`LLMProviderName`, `DatabaseProviderName`, `RetrieverName`, `ToolName`) and a registry is an ordinary dict in `src/assistant/bootstrap.py` (`LLM_REGISTRY`, `DATABASE_REGISTRY`, `RETRIEVER_REGISTRY`, `TOOLS_REGISTRY`) mapping each name to a factory. Providers use `Callable[[Settings], Provider]`; tools use `Callable[[], Tool]` because they are constructed empty and receive everything they may use in `ToolContext` (ADR-020). The generic `Registry[T]` class was removed: the enum documents the accepted names, the dict literal is the registration, and `create_llm` / `create_database` / `create_retriever` keep the EC-01 behaviour of raising `ConfigError` listing the registered names (`assistant.tools.loader.build_tools` does the same for tool names). Provider-name enums are the single source of truth for configuration: `config.json` values must match an enum member or startup fails with `ConfigError`.
+
+### ADR-020 note
+
+Tools live behind one API (`src/assistant/tools/api.py`): a `Tool` needs `name`, `description`, `args_model` (Pydantic) and `async execute(args, context)`; `ToolContext` is built per chat turn by `Assistant._tool_context` and exposes the settings, the persona id and narrow capabilities (currently `remember(text, persona_id)`) instead of services. This keeps tools free of `DatabaseController`, `MemoryService` and provider imports, so a tool package depends on `assistant.tools.api` only. Distribution: a module exports `TOOLS: Sequence[Tool]`, and `tools.modules` in configuration lists the import paths; `assistant/tools/loader.py` imports them, validates each tool and raises `ConfigError` (`invalid_tool_module`, `invalid_tool`, `unknown_tool`, `duplicate_tool`). Import paths are explicit configuration — no directory scanning or entry-point discovery — and `ToolRegistry.register` rejects duplicate names so a module cannot shadow a built-in. The pipeline advertises specs only when `llm.capabilities.tool_calling` is true, appends assistant tool-call and `Role.tool` messages to the history, bounds the loop with `tools.max_iterations` and reports every call as a `ToolEvent`; the previous `tools/protocol.py` was replaced, not kept as an alias. See `architecture/TOOLS.md`.
 
 ## Decision record template
 
