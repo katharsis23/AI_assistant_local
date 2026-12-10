@@ -14,7 +14,7 @@ Use this file as a routing table, not as a substitute for the referenced documen
 | API or GUI | [Transport/UI](architecture/TRANSPORT_UI.md), relevant core section |
 | Experiments or model selection | [Research](RESEARCH.md) |
 | Planning | [TODO](../TODO.md) |
-| Environment or dependencies | Development rules, root `shell.nix`, `pyproject.toml` when present |
+| Environment or dependencies | Development rules, root `shell.nix`, `pyproject.toml`, `scripts/precommit.sh` (hook runner) |
 
 ## Context loading
 
