@@ -1,0 +1,141 @@
+"""Process-wide, validated settings loaded explicitly at startup.
+
+``Settings`` is a Pydantic ``BaseSettings`` built once via :func:`load_settings`
+(no import-time I/O; see ``CONFIGURATION.md`` and ADR-007).
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, Field, SecretStr
+from pydantic_settings import (
+    BaseSettings,
+    JsonConfigSettingsSource,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
+
+from assistant.models import GenerationOptions
+
+# Default JSON configuration file, resolved relative to the repository root
+# (src/assistant/config/settings.py -> parents[3]). Override with the
+# ASSISTANT_CONFIG_FILE environment variable or ``load_settings(config_file=...)``.
+_DEFAULT_CONFIG_FILE = Path(__file__).resolve().parents[3] / "config.json"
+# DONT FORGET TO OVERRIDE to XDG_CONFIG_HOME / "assistant" / "config.json" (in the futur)
+
+
+class LLMSettings(BaseModel):
+    provider: str = "ollama"
+    model: str = "llama3.1"
+    api_key: SecretStr | None = None
+    options: GenerationOptions = Field(default_factory=GenerationOptions)
+    provider_config: dict[str, Any] = Field(default_factory=dict)
+
+
+class DatabaseSettings(BaseModel):
+    provider: str = "sqlite"
+    path: Path = Path("data/assistant.db")
+    provider_config: dict[str, Any] = Field(default_factory=dict)
+
+
+class RagSettings(BaseModel):
+    retriever: str = "rag"
+    top_k: int = 5
+    provider_config: dict[str, Any] = Field(default_factory=dict)
+
+
+class ContextSettings(BaseModel):
+    history_limit: int = 20
+    context_budget_tokens: int = 8192
+    reserved_output_tokens: int = 1024
+
+
+class ToolsSettings(BaseModel):
+    enabled: list[str] = Field(default_factory=list)
+    max_iterations: int = 4
+    markdown_output_dir: Path = Path("data/notes")
+
+
+class Settings(BaseSettings):
+    """Root settings; groups follow ``CONFIGURATION.md`` (not finalised).
+
+    Precedence (highest first): explicit overrides, environment variables
+    (``ASSISTANT_*``), the JSON configuration file, then field defaults.
+    """
+
+    model_config = SettingsConfigDict(
+        env_prefix="ASSISTANT_",
+        env_nested_delimiter="__",
+        extra="ignore",
+    )
+
+    llm: LLMSettings = Field(default_factory=LLMSettings)
+    database: DatabaseSettings = Field(default_factory=DatabaseSettings)
+    rag: RagSettings = Field(default_factory=RagSettings)
+    context: ContextSettings = Field(default_factory=ContextSettings)
+    tools: ToolsSettings = Field(default_factory=ToolsSettings)
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        """Insert a JSON file source between env vars and secrets.
+
+        The file is read once at startup; a missing file is tolerated so the
+        defaults still apply.
+        """
+        sources: list[PydanticBaseSettingsSource] = [init_settings, env_settings]
+        config_file = _resolve_config_file()
+        if config_file is not None:
+            sources.append(
+                JsonConfigSettingsSource(settings_cls, json_file=str(config_file))
+            )
+        sources.append(file_secret_settings)
+        return tuple(sources)
+
+
+def _resolve_config_file() -> Path | None:
+    """Return the JSON file to read at startup, or ``None`` if it is absent."""
+    override = os.getenv("ASSISTANT_CONFIG_FILE")
+    candidate = Path(override) if override else _DEFAULT_CONFIG_FILE
+    return candidate if candidate.is_file() else None
+
+
+def load_settings(config_file: str | Path | None = None, **overrides: Any) -> Settings:
+    """Build and validate the settings once, at startup.
+
+    Pass ``config_file`` to read a specific JSON document; otherwise the
+    ``ASSISTANT_CONFIG_FILE`` environment variable or ``config.json`` at the
+    repository root is used when present.
+    """
+    if config_file is None:
+        return Settings(**overrides)
+
+    path = Path(config_file)
+
+    class _FileSettings(Settings):
+        @classmethod
+        def settings_customise_sources(
+            cls,
+            settings_cls: type[BaseSettings],
+            init_settings: PydanticBaseSettingsSource,
+            env_settings: PydanticBaseSettingsSource,
+            dotenv_settings: PydanticBaseSettingsSource,
+            file_secret_settings: PydanticBaseSettingsSource,
+        ) -> tuple[PydanticBaseSettingsSource, ...]:
+            return (
+                init_settings,
+                env_settings,
+                JsonConfigSettingsSource(settings_cls, json_file=str(path)),
+                file_secret_settings,
+            )
+
+    return _FileSettings(**overrides)
