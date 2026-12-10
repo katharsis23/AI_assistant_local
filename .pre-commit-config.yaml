@@ -1,0 +1,10 @@
+# Minimal local checks; add Python lint/test hooks after project setup.
+repos:
+  - repo: local
+    hooks:
+      - id: whitespace-check
+        name: Check staged whitespace
+        entry: git diff --cached --check
+        language: system
+        pass_filenames: false
+        always_run: true
