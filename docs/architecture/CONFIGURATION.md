@@ -1,0 +1,16 @@
+# Configuration and factories
+
+Accepted: one process-wide Pydantic Settings instance, loaded and validated at startup. Core may access it directly. No DI container, hot reload or elaborate Singleton implementation is required.
+
+Recommended: initialize explicitly at startup (or via a cached accessor), avoid import-time I/O, and treat settings as immutable during execution. Tests should be able to supply/reset settings without affecting other tests.
+
+Use straightforward factories for LLM and database providers; map supported names to constructors. A factory is allowed to import concrete adapters. Controllers and orchestration should work against provider contracts, not vendor-specific APIs. Adding a provider may require editing the registry; dynamic package discovery is not an MVP requirement.
+
+Illustrative configuration groups (not a finalized schema):
+- `llm`: provider, model, endpoint, generation options, credential reference.
+- `database`: provider (SQLite default), local path.
+- `rag`: embedding provider/model, vector storage configuration, retrieval limits.
+- `context`: history and context budget.
+- `tools`: enabled tools, iteration limit, Markdown output directory.
+
+LLM, DB and RAG ship in the default configuration. Whether explicitly disabling RAG is supported remains open. Keep secrets out of committed files and logs; document configuration precedence once file format is selected. Invalid provider names or settings must fail clearly.
