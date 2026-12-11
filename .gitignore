@@ -24,7 +24,7 @@ data/
 .env
 *.env
 !*.env.example
-config.local.json
+config.json
 
 # Editors / OS
 .idea/
