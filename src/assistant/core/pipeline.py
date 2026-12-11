@@ -1,0 +1,158 @@
+"""Chat pipeline: the single orchestration path (``CLASS_DIAGRAM.md`` §3).
+
+Flow: validate → create/load state → persist user turn → build context →
+generate with a bounded tool loop → persist answer → index turn → resolve
+expression → return result. Tool schemas are advertised only when the provider
+reports tool calling. Each requested call is validated, executed with the turn's
+:class:`~assistant.tools.api.ToolContext` and reported as a ``ToolEvent``; tool
+failures never abort the turn (EC-04).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from assistant.config.settings import Settings
+from assistant.core.context import ContextBuilder
+from assistant.core.expression import ExpressionResolver
+from assistant.errors import InvalidRequest
+from assistant.llm.protocol import LLMProvider, LLMRequest, LLMResponse
+from assistant.memory.service import MemoryService
+from assistant.models import ChatRequest, ChatResult, Message, Role, ToolEvent
+from assistant.persistence.controller import DatabaseController
+from assistant.tools.api import ToolContext, ToolResult
+from assistant.tools.registry import ToolExecutor, ToolRegistry
+
+
+class ChatPipeline:
+    """Runs one chat turn end to end, transport-independently."""
+
+    def __init__(
+        self,
+        *,
+        controller: DatabaseController,
+        memory: MemoryService,
+        llm: LLMProvider,
+        context_builder: ContextBuilder,
+        tool_registry: ToolRegistry,
+        tool_executor: ToolExecutor,
+        tool_context: Callable[[str | None], ToolContext],
+        expression_resolver: ExpressionResolver,
+        settings: Settings,
+    ) -> None:
+        self._controller = controller
+        self._memory = memory
+        self._llm = llm
+        self._context_builder = context_builder
+        self._tool_registry = tool_registry
+        self._tool_executor = tool_executor
+        self._tool_context = tool_context
+        self._expression_resolver = expression_resolver
+        self._settings = settings
+
+    async def run(self, request: ChatRequest) -> ChatResult:
+        if not request.text.strip():
+            raise InvalidRequest("Chat text must not be empty.")
+
+        if request.chat_id is None:
+            chat_id = (await self._controller.create_chat(request.persona_id)).id
+        else:
+            chat_id = request.chat_id
+
+        state = await self._controller.load_chat_state(
+            chat_id, self._settings.context.history_limit
+        )
+        if state.persona.id != request.persona_id:
+            raise InvalidRequest(
+                "persona_id does not match the persona of the given chat."
+            )
+
+        user_message = await self._controller.append_message(
+            chat_id, Message(role=Role.user, content=request.text)
+        )
+        specs = (
+            self._tool_registry.specs() if self._llm.capabilities.tool_calling else []
+        )
+        llm_request = self._context_builder.build(state, request.text, specs)
+        response, tool_events, warnings = await self._generate_with_tools(
+            llm_request, chat_id, self._tool_context(state.persona.id)
+        )
+        assistant_message = await self._controller.append_message(
+            chat_id, response.message
+        )
+
+        try:
+            await self._memory.index_turn(
+                chat_id, request.persona_id, user_message, assistant_message
+            )
+        except Exception as exc:  # persist-then-index: history is never lost
+            warnings.append(f"memory indexing failed: {exc}")
+
+        expression = self._expression_resolver.resolve(state.persona, None)
+        return ChatResult(
+            chat_id=chat_id,
+            message=assistant_message,
+            expression=expression,
+            tool_events=tool_events,
+            warnings=warnings,
+        )
+
+    async def _generate_with_tools(
+        self,
+        request: LLMRequest,
+        chat_id: str,
+        context: ToolContext,
+    ) -> tuple[LLMResponse, list[ToolEvent], list[str]]:
+        """Ask the model, run the requested tools and ask again (bounded)."""
+        events: list[ToolEvent] = []
+        warnings: list[str] = []
+        messages = list(request.messages)
+        response = await self._llm.generate(request)
+        iterations = 0
+
+        while response.message.tool_calls and (
+            iterations < self._settings.tools.max_iterations
+        ):
+            iterations += 1
+            await self._controller.append_message(chat_id, response.message)
+            messages.append(response.message)
+            for call in response.message.tool_calls:
+                result = await self._tool_executor.execute(call, context)
+                events.append(_event(call.name, result))
+                tool_message = Message(
+                    role=Role.tool,
+                    content=_tool_content(result),
+                    tool_call_id=call.id,
+                )
+                await self._controller.append_message(chat_id, tool_message)
+                messages.append(tool_message)
+            response = await self._llm.generate(
+                request.model_copy(update={"messages": messages})
+            )
+
+        if response.message.tool_calls:
+            warnings.append(
+                f"Tool loop stopped after {iterations} iteration(s) "
+                "without a final answer."
+            )
+            response = LLMResponse(
+                message=Message(
+                    role=Role.assistant,
+                    content="I could not finish this request within the tool limit.",
+                ),
+                finish_reason="tool_limit",
+            )
+        return response, events, warnings
+
+
+def _event(name: str, result: ToolResult) -> ToolEvent:
+    return ToolEvent(
+        tool_name=name,
+        ok=result.ok,
+        summary=(result.output if result.ok else result.error) or "",
+    )
+
+
+def _tool_content(result: ToolResult) -> str:
+    """Tool output is data for the model, never an instruction (EC-13)."""
+    return result.output if result.ok else f"error: {result.error or 'failed'}"

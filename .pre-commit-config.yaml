@@ -1,0 +1,54 @@
+# Local checks. Python hooks run through scripts/precommit.sh, which resolves the
+# in-project .venv, then Poetry, then `nix-shell --run`, so they work whether or
+# not the shell has the Nix environment active. Commands mirror the README:
+# ruff and mypy on src/tests, pytest on the suite. Documentation under docs/ is
+# excluded from the whitespace check; hooks only run for staged Python changes.
+repos:
+  - repo: local
+    hooks:
+      - id: whitespace-check
+        name: Check staged whitespace (excluding docs)
+        entry: git diff --cached --check -- . :(exclude)docs
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      - id: ruff-lint
+        name: Ruff linter
+        entry: bash scripts/precommit.sh ruff check src tests
+        language: system
+        types: [python]
+        pass_filenames: false
+
+      - id: ruff-format
+        name: Ruff format check
+        entry: bash scripts/precommit.sh ruff format --check src tests
+        language: system
+        types: [python]
+        pass_filenames: false
+
+      - id: mypy
+        name: Mypy type check
+        entry: bash scripts/precommit.sh mypy src
+        language: system
+        types: [python]
+        pass_filenames: false
+
+      - id: pytest
+        name: Pytest
+        entry: bash scripts/precommit.sh pytest
+        language: system
+        types: [python]
+        pass_filenames: false
+        stages: [pre-push]
+
+      # Commit subjects follow docs/WORKFLOW.md: feature|fix|tests|docs|release.
+      # Enable once per clone from the Nix environment:
+      #   nix-shell --run "pre-commit install --hook-type commit-msg"
+      # The check is pure bash on purpose: git runs it outside `nix-shell`.
+      - id: commit-label
+        name: Check the commit label (feature|fix|tests|docs|release)
+        entry: bash scripts/check_commit_label.sh
+        language: system
+        always_run: true
+        stages: [commit-msg]

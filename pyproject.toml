@@ -1,0 +1,84 @@
+[project]
+name = "ai-framework-assistant"
+version = "0.1.0"
+description = "Modular, configuration-driven personalized AI assistant (typed core + FastAPI transport)."
+authors = [{ name = "katharsis23" }]
+readme = "README.md"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "pydantic>=2.8,<3.0",
+    "pydantic-settings>=2.4,<3.0",
+    "httpx>=0.27,<1.0",
+    "fastapi>=0.115,<1.0",
+    "uvicorn>=0.30,<1.0",
+]
+
+[tool.poetry]
+packages = [{ include = "assistant", from = "src" }]
+
+[build-system]
+requires = ["poetry-core>=2.0.0,<3.0.0"]
+build-backend = "poetry.core.masonry.api"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0,<10.0",
+    "pytest-asyncio>=0.24,<2.0",
+    "ruff>=0.6,<1.0",
+    "mypy>=1.11,<3.0",
+]
+
+# =========== Ruff ============
+[tool.ruff]
+target-version = "py313"
+line-length = 88
+indent-width = 4
+src = ["src", "tests"]
+exclude = [
+    ".git",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".venv",
+    "build",
+    "dist",
+]
+
+[tool.ruff.lint]
+# E/W = pycodestyle, F = Pyflakes, I = isort, B = Bugbear,
+# UP = PyUpgrade, N = PEP8 naming, ASYNC = asyncio, RUF = Ruff-specific
+select = ["E", "W", "F", "I", "B", "UP", "N", "ASYNC", "RUF"]
+ignore = [
+    "E501",   # line length handled by ruff format
+    "RUF012", # mutable class attributes are fine on Protocol stubs
+]
+fixable = ["ALL"]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]          # package re-exports
+"src/assistant/errors.py" = ["N818"]  # documented error names (CLASS_DIAGRAM §6)
+"tests/**/*.py" = ["N802", "N806"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["assistant"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+# =========== Mypy ============
+[tool.mypy]
+python_version = "3.13"
+check_untyped_defs = true
+no_implicit_optional = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+warn_return_any = true
+plugins = ["pydantic.mypy"]
+
+# =========== Pytest ============
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["src", "."]
