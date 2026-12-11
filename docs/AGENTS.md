@@ -5,6 +5,7 @@ Use this file as a routing table, not as a substitute for the referenced documen
 | Task | Read |
 |---|---|
 | Any code change | [Development rules](DEV_RULES.md), relevant [edge cases](EDGE_CASES.md) |
+| Commits, branches, releases | [Workflow](WORKFLOW.md) |
 | Architecture or component boundaries | [Manifesto](MANIFESTO.md), [architecture index](ARCHITECTURE.md), [decisions](DECISIONS.md) |
 | New provider | [Providers](architecture/PROVIDERS.md), [configuration](architecture/CONFIGURATION.md), development rules |
 | Tool or agent loop | [Tools](architecture/TOOLS.md), [core](architecture/CORE.md), relevant edge cases |
