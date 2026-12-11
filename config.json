@@ -9,7 +9,9 @@
       "max_tokens": null,
       "stop": []
     },
-    "provider_config": {}
+    "provider_config": {
+      "url": "http://0.0.0.0:11434"
+    }
   },
   "database": {
     "provider": "sqlite",

@@ -32,6 +32,8 @@ class LLMSettings(BaseModel):
     model: str = "llama3.1"
     api_key: SecretStr | None = None
     options: GenerationOptions = Field(default_factory=GenerationOptions)
+    # Free-form, validated by each adapter's own model: a new provider never
+    # changes this class (Open/Closed, ``CLASS_DIAGRAM.md`` §6).
     provider_config: dict[str, Any] = Field(default_factory=dict)
 
 

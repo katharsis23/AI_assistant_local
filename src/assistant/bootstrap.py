@@ -12,8 +12,8 @@ from __future__ import annotations
 
 from assistant.config.settings import Settings, load_settings
 from assistant.core.assistant import Assistant
+from assistant.llm.deepseek import DeepseekLLMProvider
 from assistant.llm.ollama import OllamaProvider
-from assistant.llm.remote import RemoteLLMProvider
 from assistant.memory.rag_adapter import RagRetriever
 from assistant.persistence.sqlite import SQLiteProvider
 from assistant.registry import (
@@ -35,7 +35,7 @@ from assistant.tools.remember import RememberFactTool
 
 LLM_REGISTRY: dict[LLMProviderName, LLMFactory] = {
     LLMProviderName.ollama: OllamaProvider,
-    LLMProviderName.remote: RemoteLLMProvider,
+    LLMProviderName.deepseek: DeepseekLLMProvider,
 }
 
 DATABASE_REGISTRY: dict[DatabaseProviderName, DatabaseFactory] = {

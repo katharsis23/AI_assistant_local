@@ -26,7 +26,7 @@ class LLMProviderName(StrEnum):
     """Names accepted by ``llm.provider``."""
 
     ollama = "ollama"
-    remote = "remote"
+    deepseek = "deepseek"
 
 
 class DatabaseProviderName(StrEnum):
