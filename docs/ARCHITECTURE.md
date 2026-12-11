@@ -12,6 +12,7 @@ Status: architectural direction agreed; implementation details remain incrementa
 | RAG and context | [Memory](architecture/MEMORY.md), [RAG edit plan](architecture/RAG_EDIT_PLAN.md) |
 | Personality and expression triggers | [Personas](architecture/PERSONAS.md) |
 | Tool calling and trust | [Tools](architecture/TOOLS.md) |
+| Notes generation | [Tools](architecture/TOOLS.md), [Notes edit plan](architecture/NOTES_EDIT_PLAN.md) |
 | FastAPI and QML | [Transport and UI](architecture/TRANSPORT_UI.md) |
 | Unresolved choices | [Open questions](architecture/OPEN_QUESTIONS.md) |
 

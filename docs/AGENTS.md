@@ -9,6 +9,7 @@ Use this file as a routing table, not as a substitute for the referenced documen
 | Architecture or component boundaries | [Manifesto](MANIFESTO.md), [architecture index](ARCHITECTURE.md), [decisions](DECISIONS.md) |
 | New provider | [Providers](architecture/PROVIDERS.md), [configuration](architecture/CONFIGURATION.md), development rules |
 | Tool or agent loop | [Tools](architecture/TOOLS.md), [core](architecture/CORE.md), relevant edge cases |
+| Notes or Obsidian vault | [Notes edit plan](architecture/NOTES_EDIT_PLAN.md), [Tools](architecture/TOOLS.md), relevant edge cases |
 | Memory or context | [Memory](architecture/MEMORY.md), [persistence](architecture/PERSISTENCE.md), [RAG edit plan](architecture/RAG_EDIT_PLAN.md) |
 | Persona or expression | [Personas](architecture/PERSONAS.md), relevant persistence/UI sections |
 | Database | [Persistence](architecture/PERSISTENCE.md), provider contracts |
