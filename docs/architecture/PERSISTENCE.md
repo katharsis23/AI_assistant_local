@@ -8,4 +8,26 @@ RAG vector storage can use the existing sqlite-vec implementation. One logical m
 
 Preserve original history independently of derived embeddings. Deleting a chat or memory must remove or invalidate associated index records so deleted data cannot reappear in retrieval. Editing explicit memory requires reindexing. Handle failed writes, missing assets, schema changes and embedding model changes without silently destroying data.
 
-MVP UI target: view and delete memories; editing is desirable and may be implemented as replace/reindex. Exact schema, migrations and concurrency strategy remain open.
+MVP UI target: view and delete memories; editing is desirable and may be implemented as replace/reindex.
+
+## Implemented MVP schema (ADR-021)
+
+`src/assistant/persistence/sqlite.py` is the only module that knows SQL. Four tables, all keyed by stable text ids:
+
+| Table | Columns | Notes |
+|---|---|---|
+| `personas` | `id`, `name`, `description`, `personality`, `system_prompt`, `default_expression`, `expressions` | `expressions` is a JSON object of `name -> image reference` |
+| `chats` | `id`, `persona_id`, `created_at` | `persona_id` references `personas` with `ON DELETE CASCADE` |
+| `messages` | `id`, `chat_id`, `seq`, `role`, `content`, `tool_calls`, `tool_call_id`, `created_at` | `UNIQUE (chat_id, seq)`; `tool_calls` is a JSON array, `tool_call_id` links a `Role.tool` reply to its call |
+| `memory_entries` | `id`, `persona_id`, `text`, `created_at` | `persona_id` is nullable (a fact shared by every persona) and cascades on delete |
+
+Guarantees the provider keeps:
+
+- **Ordering.** `add_message` computes `seq = MAX(seq) + 1` per chat inside a single statement, so history is chronological without trusting wall-clock timestamps; `get_messages(limit)` selects the newest `limit` rows and returns them oldest first.
+- **Concurrency.** `sqlite3` is synchronous, so every operation runs in a worker thread via `asyncio.to_thread` and all access is serialised by one `asyncio.Lock` over a lazily opened connection (`check_same_thread=False`, autocommit, `PRAGMA foreign_keys = ON`, WAL for file databases). No new dependency such as `aiosqlite` was added.
+- **Versioning.** `PRAGMA user_version` stores the schema version; a database written by a newer build is refused with `StorageError` instead of being modified (EC-07), and migrations are applied in order on open.
+- **Deletion.** Deleting a persona cascades to its chats, their messages and its memory entries, so deleted records cannot reappear (EC-11).
+- **Corruption.** A malformed JSON column, an unknown role or an unparsable timestamp raises `StorageError`; no driver exception (`sqlite3.Error`) escapes the persistence boundary.
+- **Timestamps** are stored as UTC ISO 8601 so lexical order equals chronological order, and are returned with `tzinfo` set.
+
+Still open: the RAG index tables, whether the vector index shares this file, and reindexing rules after a memory edit.

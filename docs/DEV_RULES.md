@@ -26,7 +26,7 @@ Verify environment details before reproducing experiments. Do not assume Windows
 4. Follow accepted decisions; ask before changing public contracts or architecture.
 5. Avoid unrelated refactoring and unnecessary dependencies.
 6. Prefer simple factories and shared startup settings. Do not introduce DI containers, protocols for every class, or separate packages without a demonstrated need.
-7. Keep FastAPI transport-only; test core behavior independently.
+7. Keep FastAPI transport-only; test core behavior independently. The Qt bridge is equally thin: it calls only `assistant.api` and carries the validated DTOs (ADR-023).
 
 ## Dependency handling
 
@@ -41,7 +41,7 @@ Use Poetry and `pyproject.toml` for Python dependencies and `shell.nix` for deve
 5. Implement the minimum required functionality and rerun tests (GREEN).
 6. Refactor while preserving behavior; run relevant tests, lint and type checks when configured.
 7. Report changed files, actual check results, assumptions and limitations; obtain human review.
-8. Commit to the intended branch only when authorized; push only with explicit approval. Do not bypass hooks or rewrite history without approval.
+8. Commit to the intended branch only when authorized; push only with explicit approval. Branch and label commits per [WORKFLOW](WORKFLOW.md) (`feature/<slug>` → `dev` → `main`). Do not bypass hooks or rewrite history without approval.
 
 ## TDD policy
 

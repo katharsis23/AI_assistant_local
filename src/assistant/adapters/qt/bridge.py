@@ -12,6 +12,10 @@ from assistant.api import Assistant
 
 _PENDING = "QmlBridge.{} is pending (CLASS_DIAGRAM §12 step 6)."
 
+# NOTE: This file must list all strictly typed interfaces and APis between the core and the Qt adapter,
+# and every slot/signal payload must be one of the validated Pydantic DTOs shared with the
+# FastAPI routes (ADR-023) rather than an ad-hoc dict.
+
 
 class QmlBridge:
     """Placeholder for the Qt adapter; the real one owns an asyncio loop."""

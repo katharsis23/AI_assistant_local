@@ -11,7 +11,8 @@
 > remain valid here; §2 (typed API as the *only* public surface) and the
 > "remove FastAPI" wording in §11/§12 are **out of scope for this repository**.
 > A FastAPI adapter (an `adapters/fastapi/` package next to `adapters/qt/`) replaces
-> the typed-API-as-only-surface idea.
+> the typed-API-as-only-surface idea, and uvicorn serves it over a Unix domain
+> socket by default (ADR-023).
 
 ## 0. What changed in this revision
 
@@ -21,10 +22,9 @@ Developer inputs taken into account:
 |---|---|
 | Hybrid memory is acceptable (ADR-014) | Treated as the working policy. Still open: sync vs background indexing, and what happens when RAG is unavailable (see §10). |
 | Thesis, not a toy: build **modularly** and extend later, in the spirit of **Open/Closed** | New §9 lists the extension seams. Registries, `ContextSource` and per-adapter settings replace `if/elif` factories. |
-| **Remove FastAPI**, replace it with a clear API | New §2: the public surface is a typed Python API (`assistant.api`). The Qt/QML client is an adapter on top of it. FastAPI and HTTP are gone from the MVP. |
 | RAG must **only retrieve**, never generate, inside the assistant | `Retriever.retrieve()` is the single entry point. §8 states what to add to the RAG library. |
 
-Consequences for existing docs are collected in §11. In particular `ARCHITECTURE.md`, `OVERVIEW.md`, `TRANSPORT_UI.md`, `TODO.md` and `DEV_RULES.md` rule 7 still mention FastAPI.
+Consequences for existing docs are collected in §11. In particular `ARCHITECTURE.md`, `OVERVIEW.md`, `TRANSPORT_UI.md`, `TODO.md` and `DEV_RULES.md` rule 7 still mention FastAPI — that is intentional (ADR-018, ADR-023): FastAPI stays, and the IPC change is the Unix domain socket.
 
 Rules from `DEV_RULES.md` that still shape the design:
 
@@ -64,7 +64,7 @@ flowchart TD
     end
     subgraph impl [Concrete adapters]
         OLL[OllamaProvider]
-        REM[RemoteLLMProvider]
+        DS[DeepseekLLMProvider]
         SQL[SQLiteProvider]
         RAG[RagRetriever]
         MD[MarkdownWriterTool]
@@ -84,7 +84,7 @@ flowchart TD
     DBC --> DBP
     MEM --> RET
     TOOLS --> TOOLP
-    OLL & REM -.implements.-> LLMP
+    OLL & DS -.implements.-> LLMP
     SQL -.implements.-> DBP
     RAG -.implements.-> RET
     MD -.implements.-> TOOLP
@@ -393,7 +393,7 @@ direction LR
 class LLMProviderName {
     <<enumeration>>
     ollama
-    remote
+    deepseek
 }
 class DatabaseProviderName {
     <<enumeration>>
@@ -412,9 +412,9 @@ class LLMProvider {
 }
 <<Protocol>> LLMProvider
 class OllamaProvider
-class RemoteLLMProvider
+class DeepseekLLMProvider
 LLMProvider <|.. OllamaProvider
-LLMProvider <|.. RemoteLLMProvider
+LLMProvider <|.. DeepseekLLMProvider
 
 class DatabaseProvider {
     +init_schema() None
@@ -570,7 +570,7 @@ ProviderError <|-- UnsupportedCapability
 ProviderError <|-- InvalidProviderResponse
 ```
 
-- `provider_config` is a free-form dict that **the adapter validates with its own Pydantic model** (for example `OllamaConfig(endpoint=...)`, `RemoteConfig(base_url, api_key_env)`). A new provider therefore does not require changing `LLMSettings` (Open/Closed).
+- `provider_config` is a free-form dict that **the adapter validates with its own Pydantic model** (for example `OllamaConfig(url, timeout_seconds, tool_calling)`, `DeepseekConfig(url, api_key_env, timeout_seconds)`). A new provider therefore does not require changing `LLMSettings` (Open/Closed), and shared settings carry no vendor endpoint: `llm.url` was removed when the first remote adapter landed.
 - Secrets are referenced by environment variable name, never stored in config files (EC-09).
 - `MemoryIndexError` is named to avoid shadowing Python's built-in `MemoryError`.
 
@@ -595,8 +595,8 @@ src/assistant/
 │   └── expression.py          # ExpressionResolver
 ├── llm/
 │   ├── protocol.py            # LLMProvider, LLMCapabilities, LLMRequest/Response
-│   ├── ollama.py
-│   └── remote.py
+│   ├── ollama.py              # OllamaProvider (non-streaming /api/chat)
+│   └── deepseek.py            # DeepseekLLMProvider (OpenAI-compatible /chat/completions)
 ├── persistence/
 │   ├── protocol.py            # DatabaseProvider
 │   ├── controller.py          # DatabaseController
@@ -702,15 +702,15 @@ Principles:
 | File | Change |
 |---|---|
 | `docs/ARCHITECTURE.md` | Row "FastAPI and QML": rename to "Public API and Qt adapter". |
-| `docs/architecture/TRANSPORT_UI.md` | Rewrite (or rename to `API_ADAPTERS.md`) around `assistant.api` and `QmlBridge`; remove FastAPI lifespan text, endpoint/IPC questions and the "unauthenticated service" warning. |
-| `docs/architecture/OVERVIEW.md` | Replace `FastAPI adapter` in the flowchart and "via FastAPI" in the MVP list. |
+| `docs/architecture/TRANSPORT_UI.md` | Rewritten around `assistant.api`, the strictly typed `QmlBridge` and the FastAPI transport; the startup/shutdown (lifespan) text stays, and the IPC question is resolved as a Unix domain socket served by uvicorn (ADR-023). |
+| `docs/architecture/OVERVIEW.md` | Keep `FastAPI adapter` in the flowchart; note that it is reached over a Unix domain socket (ADR-023). |
 | `docs/architecture/CORE.md` | "structured errors" becomes typed exceptions with stable codes; partial success via warnings. |
 | `docs/architecture/MEMORY.md` | Retrieval-only boundary: add `retrieve()` and the §8 requirements. |
-| `docs/architecture/CONFIGURATION.md` | Add per-adapter `provider_config` and explicit registries. |
-| `docs/architecture/OPEN_QUESTIONS.md` | Remove "Choose IPC, endpoint DTOs"; add Qt binding, asyncio bridge, indexing mode and retriever-down policy. |
-| `docs/DEV_RULES.md` | Rule 7: "Keep FastAPI transport-only" becomes "Keep adapters (Qt bridge) thin; they call only `assistant.api`". |
-| `docs/DECISIONS.md` | ADR-014: record developer confirmation of the hybrid approach. New ADR: no FastAPI, public Python API plus Qt bridge. New ADR: extension through registries and `ContextSource`. Do not invent dates or commits. |
-| `TODO.md` | "Thin FastAPI adapter and QML client" becomes "Freeze `assistant.api` and implement `QmlBridge` plus QML client". |
+| `docs/architecture/CONFIGURATION.md` | Per-adapter `provider_config`, explicit registries and the planned `transport` group (ADR-023). |
+| `docs/architecture/OPEN_QUESTIONS.md` | Drop "Choose IPC" — decided as a Unix domain socket (ADR-023) — and keep Qt binding, asyncio bridge, indexing mode and retriever-down policy. |
+| `docs/DEV_RULES.md` | Rule 7 already says "Keep FastAPI transport-only"; extend it with "the Qt bridge calls only `assistant.api`". |
+| `docs/DECISIONS.md` | ADR-014: record developer confirmation of the hybrid approach. ADR-018/ADR-023: FastAPI stays as the transport adapter, served over a Unix domain socket, with a strictly typed Qt bridge over the same validated DTOs. New ADR: extension through registries and `ContextSource`. Do not invent dates or commits. |
+| `TODO.md` | `§12 step 6` becomes "freeze `assistant.api`, add the FastAPI endpoints over a Unix socket and implement a strictly typed `QmlBridge` plus QML client". |
 | `README.md` | Mention the Qt binding choice and the license once decided. |
 
 ---
@@ -725,6 +725,6 @@ Principles:
 | 3 | RAG library changes (§8), `memory/*`, `core/context.py` | recall, index, delete tested with `InMemoryRetriever`, then with the real library |
 | 4 | `core/expression.py`, persona expressions | invalid or missing expression falls back safely |
 | 5 | `tools/api.py`, `tools/loader.py`, `tools/registry.py`, built-in tools, tool loop | loop limit, unknown tool, duplicate name, bad module and path-escape tests pass |
-| 6 | Freeze `assistant.api`; `adapters/qt/bridge.py`, QML client | full chat flow and Markdown creation through the UI; core still tested without Qt |
+| 6 | `adapters/fastapi` (routes over a Unix domain socket, ADR-023), `adapters/qt/bridge.py` with strictly typed slots/signals over the shared DTOs, QML client | full chat flow and Markdown creation through the UI; core still tested without Qt |
 
 Time estimate (my guess, not a measurement): steps 0 to 2 are small, steps 3 and 6 carry the risk (unknown RAG internals, Qt and asyncio integration). Because each step ends with a working vertical slice, you can stop after any step with something demonstrable.
