@@ -11,3 +11,27 @@ The Qt client talks to the transport through a **strictly typed bridge**: reques
 MVP UI: chat and history, persona creation/selection and expression image display, basic memory inspection/deletion, visible tool results/errors. Memory editing is desirable. Advanced configuration can remain file-based; ordinary users should be able to use configured defaults without writing plugins. IPC is decided (Unix domain socket, ADR-023); the endpoint schema and QML integration details remain open.
 
 Verify a complete chat flow and Markdown creation through UI/API, and verify the same core behavior without FastAPI.
+
+## Implemented HTTP surface (ADR-023, ADR-024)
+
+`src/assistant/adapters/fastapi/` — `app.py` (factory and lifespan), `routes.py` (endpoints), `http_errors.py` (error mapping), `server.py` (socket lifecycle), `__main__.py` (runner). Every route validates a DTO from `assistant.api` and calls exactly one facade method; startup builds the facade through `build_assistant`, which migrates the store and seeds the default persona (ADR-024).
+
+| Method and path | Facade call | Notes |
+|---|---|---|
+| `GET /` | — | Discovery document (name, version, `/docs`, `/health`); hidden from the schema. |
+| `GET /health` | `health()` | Always `200`; degradation is data in `llm_ok`/`database_ok`/`retriever_ok` plus `details`. |
+| `POST /chat` | `chat(ChatRequest)` | `{persona_id, chat_id?, text}` in, `ChatResult` out (`chat_id`, stored message, expression, tool events, warnings). |
+| `POST /chats` | `create_chat(CreateChatRequest)` | `201` with the new chat. |
+| `GET /chats` | `list_chats()` | Newest first, as the provider returns them. |
+| `DELETE /chats/{id}` | `delete_chat(id)` | `204`; an unknown id is not an error (deletion is idempotent). |
+| `GET /chats/{id}/messages` | `get_history(id, limit)` | `limit` is a query parameter; an unknown chat returns an empty list. |
+| `GET /personas`, `GET /personas/{id}` | `list_personas()`, `get_persona(id)` | An unknown id is a `404`. |
+| `PUT /personas/{id}` | `save_persona(Persona)` | The body must repeat the path id (`400` otherwise) so a typo cannot create a second persona. |
+| `DELETE /personas/{id}` | `delete_persona(id)` | Cascades to chats and memories (EC-11). |
+| `GET /memories?persona_id=`, `POST /memories`, `DELETE /memories/{id}` | `list_memories()`, `remember(RememberRequest)`, `delete_memory(id)` | `POST` returns `201`; `persona_id` on the request is optional (a fact shared by every persona). |
+
+**Error envelope.** All errors share `ErrorResponse` (`code`, `message`), and `http_errors.py` is the only place that maps codes to statuses: `invalid_request` → `400`, `not_found` → `404`, `unsupported_capability` → `501`, `provider_unavailable` → `503`, `provider_timeout` → `504`, `invalid_provider_response`/`provider_error` → `502`, and everything else (`storage_error`, `config_error`, `transport_error`, an unmapped code) → `500`. FastAPI's own body validation is translated to the same envelope with `code = "invalid_request"` and status `422` — the status differs from the `400` map on purpose so a client can tell a malformed payload from a rejected request. Errors never include provider payloads or secrets (EC-02, EC-09).
+
+**Running it.** `python -m assistant.adapters.fastapi` serves the socket described in `CONFIGURATION.md` (default `$XDG_RUNTIME_DIR/assistant/api.sock`, mode `0600`). `uvicorn assistant.adapters.fastapi.app:create_app --factory` still works but is debugging-only: uvicorn then binds the endpoint itself, so the permission and cleanup guarantees are lost. SIGINT/SIGTERM request a graceful shutdown so the socket file is removed; after a `SIGKILL` the leftover file is detected as stale on the next start and replaced, while a *live* listener or a non-socket file on that path is refused with `TransportError` rather than deleted.
+
+**Testing.** `tests/test_fastapi_transport.py` starts the real server on a temporary socket in a background thread and talks to it with `httpx.HTTPTransport(uds=...)`, so the contract is exercised end to end with fake providers; `tests/test_transport_socket.py` covers the filesystem lifecycle; core behaviour stays testable without FastAPI.

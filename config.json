@@ -33,5 +33,10 @@
     "modules": [],
     "max_iterations": 4,
     "markdown_output_dir": "data/notes"
+  },
+  "transport": {
+    "socket_path": null,
+    "socket_mode": "0600",
+    "tcp_debug": null
   }
 }

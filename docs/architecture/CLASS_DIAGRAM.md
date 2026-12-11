@@ -706,7 +706,7 @@ Principles:
 | `docs/architecture/OVERVIEW.md` | Keep `FastAPI adapter` in the flowchart; note that it is reached over a Unix domain socket (ADR-023). |
 | `docs/architecture/CORE.md` | "structured errors" becomes typed exceptions with stable codes; partial success via warnings. |
 | `docs/architecture/MEMORY.md` | Retrieval-only boundary: add `retrieve()` and the §8 requirements. |
-| `docs/architecture/CONFIGURATION.md` | Per-adapter `provider_config`, explicit registries and the planned `transport` group (ADR-023). |
+| `docs/architecture/CONFIGURATION.md` | Per-adapter `provider_config`, explicit registries and the implemented `transport` group (ADR-023, `socket_path` / `socket_mode` / `tcp_debug`). |
 | `docs/architecture/OPEN_QUESTIONS.md` | Drop "Choose IPC" — decided as a Unix domain socket (ADR-023) — and keep Qt binding, asyncio bridge, indexing mode and retriever-down policy. |
 | `docs/DEV_RULES.md` | Rule 7 already says "Keep FastAPI transport-only"; extend it with "the Qt bridge calls only `assistant.api`". |
 | `docs/DECISIONS.md` | ADR-014: record developer confirmation of the hybrid approach. ADR-018/ADR-023: FastAPI stays as the transport adapter, served over a Unix domain socket, with a strictly typed Qt bridge over the same validated DTOs. New ADR: extension through registries and `ContextSource`. Do not invent dates or commits. |

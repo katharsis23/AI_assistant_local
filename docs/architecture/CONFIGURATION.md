@@ -12,7 +12,17 @@ Illustrative configuration groups (not a finalized schema):
 - `rag`: embedding provider/model, vector storage configuration, retrieval limits.
 - `context`: history and context budget.
 - `tools`: enabled built-in tools (`enabled`), separately distributed tool modules (`modules`), iteration limit and Markdown output directory.
-- `transport` (planned, not implemented): the Unix socket path and its permissions for the FastAPI/uvicorn server (ADR-023). No TCP port is configured by default.
+- `transport`: the Unix socket the FastAPI adapter serves (ADR-023/ADR-024, implemented in `adapters/fastapi/server.py`).
+
+`transport` keys (all optional; the defaults are what `config.json` ships):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `socket_path` | `null` | `null` resolves to `$XDG_RUNTIME_DIR/assistant/api.sock`, falling back to `/tmp/assistant-<uid>/api.sock` so the path never lives in the shared `/tmp` namespace. `~` is expanded. A relative path stays relative to the working directory. |
+| `socket_mode` | `"0600"` | Octal **string** (YAML-style `"0640"` or plain `"640"`), accepted from `0o001` to `0o777`: file modes cannot be written as JSON numbers without ambiguity (`0600` is not valid JSON, `600` would be decimal 600). The file is created under `umask(0o777)` and the resulting mode is verified, so a permissive umask cannot widen it. Values without owner access are accepted but make the socket unusable. |
+| `tcp_debug` | `null` | `null` keeps the API on the socket. Setting `{ "host": "127.0.0.1", "port": 8000 }` serves over loopback TCP for debugging only; a non-loopback host raises `ConfigError` (ADR-023). |
+
+There is no port, host or TLS setting for the normal path: the API is reachable by a local process through the socket file only, and anything else is the `tcp_debug` exception.
 
 The vendor endpoint is provider data, not shared configuration: `llm.url` was removed and Ollama's `url` now lives in `llm.provider_config`, next to `timeout_seconds` and `tool_calling`. That way a second adapter adds no field to `LLMSettings` and the shared schema stays free of vendor names (ADR-022).
 
