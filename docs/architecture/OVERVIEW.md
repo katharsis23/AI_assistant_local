@@ -6,7 +6,7 @@ The product is a complete, extensible, Linux-first personalized AI assistant, no
 
 ```mermaid
 flowchart TD
-    UI[Qt/QML client] --> API[FastAPI adapter]
+    UI[Qt/QML client] --> API[FastAPI adapter over a Unix domain socket]
     API --> A[Assistant facade / pipeline]
     Script[Python caller / tests] --> A
     C[Global startup settings] --> A
@@ -23,9 +23,9 @@ flowchart TD
 This diagram mixes runtime calls and component creation; it is not an import-dependency graph. Core orchestration uses contracts for replaceable providers; factories are the intentional place that knows concrete implementations. Configuration is a shared dependency, not a transport concern.
 
 ## MVP
-- Local Ollama and one remote LLM adapter (remote adapter selection pending).
+- Local Ollama and one remote LLM adapter (DeepSeek, OpenAI-compatible).
 - SQLite persistence, personas with expression images, chat history, RAG retrieval and memory management.
-- One assistant pipeline, optional tool calling, Markdown writing and a minimal Qt/QML client via FastAPI.
+- One assistant pipeline, optional tool calling, Markdown writing and a minimal Qt/QML client via the FastAPI adapter, which uvicorn serves on a Unix domain socket (ADR-023).
 - Model/prompt evaluation and Linux/NixOS verification.
 
 ## Non-goals
