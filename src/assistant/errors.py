@@ -72,3 +72,14 @@ class MemoryIndexError(AssistantError):
     """
 
     code = "memory_index_error"
+
+
+class TransportError(AssistantError):
+    """Failure while preparing or tearing down the transport endpoint (EC-10).
+
+    Covers the Unix domain socket lifecycle: an unusable directory, a taken
+    socket path, a non-socket file where the socket belongs and permission
+    problems (ADR-023/ADR-024).
+    """
+
+    code = "transport_error"

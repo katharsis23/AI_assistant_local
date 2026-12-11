@@ -6,6 +6,10 @@ provider-name enum to its factory, so adding a provider is one dict entry plus
 its name in the configuration. Tools are the same idea with a no-argument
 factory: ``TOOLS_REGISTRY`` covers the built-ins and ``tools.modules`` adds
 independently distributed ones (``assistant/tools/loader.py``).
+
+``build_assistant`` is ``async`` and finishes the startup work (schema
+migration plus the default-persona seed through ``Assistant.start()``); the
+lifecycle is recorded in ADR-024.
 """
 
 from __future__ import annotations
@@ -52,10 +56,17 @@ TOOLS_REGISTRY: dict[ToolName, ToolFactory] = {
 }
 
 
-def build_assistant(settings: Settings | None = None) -> Assistant:
-    """Create the facade; the single composition root of the application."""
+async def build_assistant(settings: Settings | None = None) -> Assistant:
+    """Create the facade, apply migrations and seed the default persona.
+
+    The single composition root of the application. It is ``async`` because the
+    provider opens and migrates its store lazily; doing that here makes an
+    unusable or newer schema (EC-07) fail startup instead of ``health()``
+    (ADR-024). If startup fails, the half-built facade is closed so no
+    connection or HTTP client leaks.
+    """
     settings = settings or load_settings()
-    return Assistant(
+    assistant = Assistant(
         settings=settings,
         llm=create_llm(settings.llm.provider, LLM_REGISTRY, settings),
         database=create_database(
@@ -66,3 +77,9 @@ def build_assistant(settings: Settings | None = None) -> Assistant:
         ),
         tools=build_tools(settings.tools, TOOLS_REGISTRY),
     )
+    try:
+        await assistant.start()
+    except BaseException:
+        await assistant.close()
+        raise
+    return assistant

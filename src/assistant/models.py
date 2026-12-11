@@ -108,6 +108,26 @@ class ChatRequest(BaseModel):
     text: str
 
 
+class CreateChatRequest(BaseModel):
+    """Body of ``POST /chats``; shared with the Qt bridge (ADR-023)."""
+
+    persona_id: str
+
+
+class RememberRequest(BaseModel):
+    """Body of ``POST /memories``: store an explicit fact."""
+
+    text: str
+    persona_id: str | None = None
+
+
+class ErrorResponse(BaseModel):
+    """Stable error envelope for every transport (``CLASS_DIAGRAM.md`` §2)."""
+
+    code: str
+    message: str
+
+
 class MemoryEntry(BaseModel):
     id: str
     persona_id: str | None = None

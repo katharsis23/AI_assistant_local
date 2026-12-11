@@ -6,7 +6,9 @@ from assistant.config.settings import (
     LLMSettings,
     RagSettings,
     Settings,
+    TcpDebugSettings,
     ToolsSettings,
+    TransportSettings,
     load_settings,
 )
 
@@ -16,6 +18,8 @@ __all__ = [
     "LLMSettings",
     "RagSettings",
     "Settings",
+    "TcpDebugSettings",
     "ToolsSettings",
+    "TransportSettings",
     "load_settings",
 ]

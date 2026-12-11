@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, field_validator
 from pydantic_settings import (
     BaseSettings,
     JsonConfigSettingsSource,
@@ -62,6 +62,45 @@ class ToolsSettings(BaseModel):
     markdown_output_dir: Path = Path("data/notes")
 
 
+class TcpDebugSettings(BaseModel):
+    """Explicit debugging opt-in; loopback only (ADR-023)."""
+
+    host: str = "127.0.0.1"
+    port: int = 8000
+
+
+class TransportSettings(BaseModel):
+    """Where uvicorn listens (ADR-023): a Unix domain socket by default.
+
+    ``socket_path = None`` resolves to ``$XDG_RUNTIME_DIR/assistant/api.sock``
+    (a per-user directory under the temporary directory when the variable is
+    unset). ``socket_mode`` is enforced on the socket after bind.
+    ``tcp_debug`` is the only way to open a TCP port and it refuses anything
+    but a loopback host; nothing is exposed to the network by default.
+    """
+
+    socket_path: Path | None = None
+    socket_mode: int = 0o600
+    tcp_debug: TcpDebugSettings | None = None
+
+    @field_validator("socket_mode", mode="before")
+    @classmethod
+    def _parse_socket_mode(cls, value: Any) -> int:
+        """Accept ``384`` and the conventional octal spelling ``"0600"``."""
+        if isinstance(value, str):
+            try:
+                value = int(value, 8)
+            except ValueError:
+                raise ValueError(
+                    "socket_mode must be an octal file mode such as '0600'"
+                ) from None
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError("socket_mode must be an integer or an octal string")
+        if not 0 < value <= 0o777:
+            raise ValueError("socket_mode must be between 0o001 and 0o777")
+        return value
+
+
 class Settings(BaseSettings):
     """Root settings; groups follow ``CONFIGURATION.md`` (not finalised).
 
@@ -80,6 +119,7 @@ class Settings(BaseSettings):
     rag: RagSettings = Field(default_factory=RagSettings)
     context: ContextSettings = Field(default_factory=ContextSettings)
     tools: ToolsSettings = Field(default_factory=ToolsSettings)
+    transport: TransportSettings = Field(default_factory=TransportSettings)
 
     @classmethod
     def settings_customise_sources(

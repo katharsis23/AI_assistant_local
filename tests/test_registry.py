@@ -31,7 +31,7 @@ def test_registered_factory_builds_the_provider() -> None:
 
 
 def test_unknown_provider_name_lists_registered_names() -> None:
-    factories = {LLMProviderName.ollama: FakeLLMProvider}
+    factories = {LLMProviderName.ollama: lambda _settings: FakeLLMProvider(reply="hi")}
 
     with pytest.raises(ConfigError) as excinfo:
         create_llm("missing", factories, load_settings())
@@ -41,7 +41,7 @@ def test_unknown_provider_name_lists_registered_names() -> None:
 
 
 def test_registered_name_without_a_factory_is_rejected() -> None:
-    factories = {LLMProviderName.ollama: FakeLLMProvider}
+    factories = {LLMProviderName.ollama: lambda _settings: FakeLLMProvider(reply="hi")}
 
     with pytest.raises(ConfigError) as excinfo:
         create_llm("remote", factories, load_settings())
@@ -74,8 +74,8 @@ def test_builtin_registries_cover_every_configurable_name() -> None:
     assert set(RETRIEVER_REGISTRY) == set(RetrieverName)
 
 
-def test_build_assistant_rejects_an_unknown_provider() -> None:
+async def test_build_assistant_rejects_an_unknown_provider() -> None:
     settings = load_settings(llm={"provider": "missing"})
 
     with pytest.raises(ConfigError):
-        build_assistant(settings)
+        await build_assistant(settings)

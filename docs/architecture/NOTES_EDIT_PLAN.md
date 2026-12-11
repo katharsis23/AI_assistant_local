@@ -41,7 +41,9 @@ class NotePipeline:
     ): ...
 
     async def generate(self, source: Source) -> NoteResult | None: ...
-    async def generate_and_save(self, source: Source) -> Path | None: ...  # standalone only
+    async def generate_and_save(
+        self, source: Source
+    ) -> Path | None: ...  # standalone only
 ```
 
 `Source(kind="topic" | "transcript", text, language, instruction)` already exists.

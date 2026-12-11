@@ -1,5 +1,25 @@
-"""FastAPI transport adapter."""
+"""FastAPI transport adapter (ADR-018, ADR-023).
 
-from assistant.adapters.fastapi.app import create_app
+``create_app`` builds the ASGI app; ``serve`` runs it over a Unix domain socket
+by default. ``python -m assistant.adapters.fastapi`` is the supported entry
+point (see ``__main__.py``).
+"""
 
-__all__ = ["create_app"]
+from assistant.adapters.fastapi.app import AssistantFactory, create_app
+from assistant.adapters.fastapi.server import (
+    ApiServer,
+    default_socket_path,
+    is_loopback,
+    resolve_socket_path,
+    serve,
+)
+
+__all__ = [
+    "ApiServer",
+    "AssistantFactory",
+    "create_app",
+    "default_socket_path",
+    "is_loopback",
+    "resolve_socket_path",
+    "serve",
+]

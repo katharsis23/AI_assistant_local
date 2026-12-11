@@ -16,6 +16,7 @@ from assistant.core.context import (
     TokenEstimator,
 )
 from assistant.core.expression import ExpressionResolver
+from assistant.core.personas import default_persona
 from assistant.core.pipeline import ChatPipeline
 from assistant.llm.protocol import LLMProvider
 from assistant.memory.protocol import Retriever
@@ -49,7 +50,7 @@ class Assistant:
     ) -> None:
         self._settings = settings
         self._llm = llm
-        self._database = database
+        self._database = database  # We should use Controller instead of Provider directly. And bootstrap controller
         self._retriever = retriever
         self._controller = DatabaseController(database)
         self._memory = MemoryService(retriever, settings.rag)
@@ -74,6 +75,17 @@ class Assistant:
             expression_resolver=self._expression,
             settings=settings,
         )
+
+    async def start(self) -> None:
+        """Prepare the application: apply migrations and seed the default persona.
+
+        Called by :func:`assistant.bootstrap.build_assistant` at startup, so a
+        store that cannot be opened (or was written by a newer build, EC-07)
+        fails startup instead of surfacing later as a ``health()`` detail. Both
+        steps are idempotent, so calling ``start()`` again is harmless.
+        """
+        await self._controller.init_schema()
+        await self._controller.ensure_persona(default_persona())
 
     async def chat(self, request: ChatRequest) -> ChatResult:
         return await self._pipeline.run(request)

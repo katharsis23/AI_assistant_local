@@ -31,6 +31,15 @@ class DatabaseController:
     def __init__(self, provider: DatabaseProvider) -> None:
         self._provider = provider
 
+    async def init_schema(self) -> None:
+        """Create or migrate the store so it matches this build.
+
+        Startup calls this before any use case runs (ADR-024); the core never
+        reaches the provider for it, so a different backend only has to honour
+        the protocol method.
+        """
+        await self._provider.init_schema()
+
     async def load_chat_state(self, chat_id: str, limit: int) -> ChatState:
         chat = await self._provider.get_chat(chat_id)
         if chat is None:
@@ -67,6 +76,18 @@ class DatabaseController:
         return await self._provider.list_personas()
 
     async def save_persona(self, persona: Persona) -> Persona:
+        return await self._provider.upsert_persona(persona)
+
+    async def ensure_persona(self, persona: Persona) -> Persona:
+        """Insert ``persona`` only when its id is still unknown (idempotent seed).
+
+        Startup calls this for the built-in persona. An existing row is returned
+        untouched, so a user edit survives every restart (EC-08) and two
+        parallel starts cannot duplicate it (``id`` is the primary key).
+        """
+        existing = await self._provider.get_persona(persona.id)
+        if existing is not None:
+            return existing
         return await self._provider.upsert_persona(persona)
 
     async def delete_persona(self, persona_id: str) -> None:
