@@ -19,7 +19,14 @@ from assistant.persistence.protocol import DatabaseProvider
 
 
 class DatabaseController:
-    """Thin use-case layer between the core and a persistence provider."""
+    """
+    Thin use-case layer between the core and a persistence provider.
+    The main difference between this and the provider is that the controller may
+    implement security, validation and be a wrapper for multiple providers (e.g. SQL + vector DB).
+
+    Though in MVP dont focus on these additional stuff, just make a simple wrapper.
+    Keep in mind Controller must not use specific DATABASE API, use Interface (protocol) instead.
+    """
 
     def __init__(self, provider: DatabaseProvider) -> None:
         self._provider = provider
