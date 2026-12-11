@@ -121,6 +121,11 @@ class ApiServer:
         tcp = self._settings.transport.tcp_debug
         if tcp is not None:
             self._server = _tcp_server(app, tcp)
+            logger.info(
+                "Serving the assistant API on %s:%s (transport.tcp_debug).",
+                tcp.host,
+                tcp.port,
+            )
             return self
 
         transport = self._settings.transport
@@ -181,6 +186,7 @@ def serve(
     assistant_factory: AssistantFactory | None = None,
 ) -> None:
     """Run the adapter: Unix socket by default, loopback TCP only on request."""
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s:     %(message)s")
     with ApiServer(settings, assistant_factory=assistant_factory) as server:
         with _graceful_signals(server):
             server.run()
