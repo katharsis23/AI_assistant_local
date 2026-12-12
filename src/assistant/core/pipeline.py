@@ -18,9 +18,18 @@ from assistant.core.expression import ExpressionResolver
 from assistant.errors import InvalidRequest
 from assistant.llm.protocol import LLMProvider, LLMRequest, LLMResponse
 from assistant.memory.service import MemoryService
-from assistant.models import ChatRequest, ChatResult, Message, Role, ToolEvent
+from assistant.models import (
+    ChatRequest,
+    ChatResult,
+    Message,
+    Persona,
+    Role,
+    ToolEvent,
+    ToolSpec,
+)
 from assistant.persistence.controller import DatabaseController
-from assistant.tools.api import ToolContext, ToolResult
+from assistant.tools.api import Tool, ToolContext, ToolResult
+from assistant.tools.expression import SET_EXPRESSION_TOOL, SetExpressionTool
 from assistant.tools.registry import ToolExecutor, ToolRegistry
 
 
@@ -73,9 +82,15 @@ class ChatPipeline:
         specs = (
             self._tool_registry.specs() if self._llm.capabilities.tool_calling else []
         )
-        llm_request = self._context_builder.build(state, request.text, specs)
-        response, tool_events, warnings = await self._generate_with_tools(
-            llm_request, chat_id, self._tool_context(state.persona.id)
+        expression_tool = self._expression_tool(state.persona)
+        if expression_tool is not None:
+            specs.append(_spec(expression_tool))
+        llm_request = await self._context_builder.build(state, request.text, specs)
+        response, tool_events, warnings, requested = await self._generate_with_tools(
+            llm_request,
+            chat_id,
+            self._tool_context(state.persona.id),
+            expression_tool,
         )
         assistant_message = await self._controller.append_message(
             chat_id, response.message
@@ -88,7 +103,7 @@ class ChatPipeline:
         except Exception as exc:  # persist-then-index: history is never lost
             warnings.append(f"memory indexing failed: {exc}")
 
-        expression = self._expression_resolver.resolve(state.persona, None)
+        expression = self._expression_resolver.resolve(state.persona, requested)
         return ChatResult(
             chat_id=chat_id,
             message=assistant_message,
@@ -97,15 +112,23 @@ class ChatPipeline:
             warnings=warnings,
         )
 
+    def _expression_tool(self, persona: Persona) -> SetExpressionTool | None:
+        """Build the per-turn expression tool, or ``None`` when it cannot help."""
+        if not persona.expressions or not self._llm.capabilities.tool_calling:
+            return None
+        return SetExpressionTool(persona)
+
     async def _generate_with_tools(
         self,
         request: LLMRequest,
         chat_id: str,
         context: ToolContext,
-    ) -> tuple[LLMResponse, list[ToolEvent], list[str]]:
+        expression_tool: SetExpressionTool | None,
+    ) -> tuple[LLMResponse, list[ToolEvent], list[str], str | None]:
         """Ask the model, run the requested tools and ask again (bounded)."""
         events: list[ToolEvent] = []
         warnings: list[str] = []
+        requested: str | None = None
         messages = list(request.messages)
         response = await self._llm.generate(request)
         iterations = 0
@@ -117,7 +140,15 @@ class ChatPipeline:
             await self._controller.append_message(chat_id, response.message)
             messages.append(response.message)
             for call in response.message.tool_calls:
-                result = await self._tool_executor.execute(call, context)
+                if expression_tool is not None and call.name == SET_EXPRESSION_TOOL:
+                    result = await self._tool_executor.execute_tool(
+                        expression_tool, call, context
+                    )
+                    candidate = call.arguments.get("expression_id")
+                    if isinstance(candidate, str):
+                        requested = candidate
+                else:
+                    result = await self._tool_executor.execute(call, context)
                 events.append(_event(call.name, result))
                 tool_message = Message(
                     role=Role.tool,
@@ -142,7 +173,7 @@ class ChatPipeline:
                 ),
                 finish_reason="tool_limit",
             )
-        return response, events, warnings
+        return response, events, warnings, requested
 
 
 def _event(name: str, result: ToolResult) -> ToolEvent:
@@ -156,3 +187,12 @@ def _event(name: str, result: ToolResult) -> ToolEvent:
 def _tool_content(result: ToolResult) -> str:
     """Tool output is data for the model, never an instruction (EC-13)."""
     return result.output if result.ok else f"error: {result.error or 'failed'}"
+
+
+def _spec(tool: Tool) -> ToolSpec:
+    """Build the model-facing spec for a per-turn, unregistered tool."""
+    return ToolSpec(
+        name=tool.name,
+        description=tool.description,
+        parameters_schema=tool.args_model.model_json_schema(),
+    )

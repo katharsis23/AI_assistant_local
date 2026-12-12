@@ -23,11 +23,11 @@ Verify a complete chat flow and Markdown creation through UI/API, and verify the
 | `POST /chat` | `chat(ChatRequest)` | `{persona_id, chat_id?, text}` in, `ChatResult` out (`chat_id`, stored message, expression, tool events, warnings). |
 | `POST /chats` | `create_chat(CreateChatRequest)` | `201` with the new chat. |
 | `GET /chats` | `list_chats()` | Newest first, as the provider returns them. |
-| `DELETE /chats/{id}` | `delete_chat(id)` | `204`; an unknown id is not an error (deletion is idempotent). |
+| `DELETE /chats/{id}` | `delete_chat(id)` | `204`; an unknown id is not an error (deletion is idempotent). Deletes the history and purges the chat's turn embeddings from the index (ADR-025). |
 | `GET /chats/{id}/messages` | `get_history(id, limit)` | `limit` is a query parameter; an unknown chat returns an empty list. |
 | `GET /personas`, `GET /personas/{id}` | `list_personas()`, `get_persona(id)` | An unknown id is a `404`. |
 | `PUT /personas/{id}` | `save_persona(Persona)` | The body must repeat the path id (`400` otherwise) so a typo cannot create a second persona. |
-| `DELETE /personas/{id}` | `delete_persona(id)` | Cascades to chats and memories (EC-11). |
+| `DELETE /personas/{id}` | `delete_persona(id)` | Cascades to chats and memories (EC-11); the persona's indexed documents are not purged yet (TODO, leak-safe through the persona filter). |
 | `GET /memories?persona_id=`, `POST /memories`, `DELETE /memories/{id}` | `list_memories()`, `remember(RememberRequest)`, `delete_memory(id)` | `POST` returns `201`; `persona_id` on the request is optional (a fact shared by every persona). |
 
 **Error envelope.** All errors share `ErrorResponse` (`code`, `message`), and `http_errors.py` is the only place that maps codes to statuses: `invalid_request` → `400`, `not_found` → `404`, `unsupported_capability` → `501`, `provider_unavailable` → `503`, `provider_timeout` → `504`, `invalid_provider_response`/`provider_error` → `502`, and everything else (`storage_error`, `config_error`, `transport_error`, an unmapped code) → `500`. FastAPI's own body validation is translated to the same envelope with `code = "invalid_request"` and status `422` — the status differs from the `400` map on purpose so a client can tell a malformed payload from a rejected request. Errors never include provider payloads or secrets (EC-02, EC-09).

@@ -28,7 +28,7 @@ Import paths are explicit configuration, not directory scanning or entry-point d
 
 ## Core wiring
 
-The model selects tools through provider tool calling. The pipeline (`core/pipeline.py`) advertises specs only when `llm.capabilities.tool_calling` is true, executes each requested call through `ToolExecutor`, appends the assistant tool-call message and one `Role.tool` message per call to the history (with `tool_call_id`), then asks the model again. The loop is bounded by `tools.max_iterations`; when the bound is reached the turn ends with a warning and a message that states the limit was hit. Every call produces a `ToolEvent` (`tool_name`, `ok`, `summary`) in `ChatResult`.
+The model selects tools through provider tool calling. The pipeline (`core/pipeline.py`) advertises specs only when `llm.capabilities.tool_calling` is true, executes each requested call through `ToolExecutor` (per-turn tools such as `set_expression` go through `ToolExecutor.execute_tool`), appends the assistant tool-call message and one `Role.tool` message per call to the history (with `tool_call_id`), then asks the model again. The loop is bounded by `tools.max_iterations`; when the bound is reached the turn ends with a warning and a message that states the limit was hit. Every call produces a `ToolEvent` (`tool_name`, `ok`, `summary`) in `ChatResult`.
 
 No arbitrary shell execution in MVP.
 
@@ -36,6 +36,7 @@ No arbitrary shell execution in MVP.
 
 - `write_markdown` (`tools/markdown_writer.py`): writes Markdown under `tools.markdown_output_dir`. Absolute paths, traversal and symlink escapes are rejected, the extension must be `.md`, and an existing file is never overwritten. The result reports the characters actually written.
 - `remember_fact` (`tools/remember.py`): stores an explicit fact in the current persona's long-term memory through `ToolContext.remember`; the core persists and indexes it, so the tool has no storage knowledge.
+- `set_expression` (`tools/expression.py`): **internal and per-turn**, not a module-loaded built-in. The pipeline builds it from the active persona, advertises it only when the persona declares expressions and the provider supports tool calling, and routes its calls through `ToolExecutor.execute_tool`; `ExpressionResolver` remains the final authority (ADR-016).
 
 ## Trust model
 

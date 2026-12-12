@@ -59,6 +59,12 @@ class ToolExecutor:
         tool = self._registry.get(call.name)
         if tool is None:
             return ToolResult(ok=False, error=f"Unknown tool {call.name!r}.")
+        return await self.execute_tool(tool, call, context)
+
+    async def execute_tool(
+        self, tool: Tool, call: ToolCall, context: ToolContext
+    ) -> ToolResult:
+        """Validate and run one call against a specific tool instance."""
         try:
             args = tool.args_model.model_validate(call.arguments)
         except ValidationError as exc:
