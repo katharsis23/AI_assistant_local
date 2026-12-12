@@ -4,7 +4,7 @@ Unchecked items are planned, not implementation claims.
 
 ## Foundation
 - [ ] Review architecture decisions and confirm proposed memory/tool policies.
-- [ ] Audit reusable RAG, notes, FastAPI and QML code and licenses.
+- [x] Audit reusable RAG, notes, FastAPI and QML code and licenses.
 - [x] Initialize Poetry, verify the Nix shell and test tooling (pytest/ruff/mypy).
 - [x] Select the license: MIT (ADR-005); third-party dependency licenses still need verification.
 - [x] Implement settings (JSON config), provider contracts and the async facade skeleton.
@@ -13,7 +13,7 @@ Unchecked items are planned, not implementation claims.
 - [ ] Calibrate the token estimator against the configured model's tokenizer; count tool schemas in the budget.
 - [x] Add `TOOLS_REGISTRY` with a `ToolContext` (settings + persona + narrow capabilities) and a bounded tool loop; `tools.enabled` is validated and unknown names raise `ConfigError` (ADR-020).
 - [ ] Ship an example externally distributed tool package against the `TOOLS` module contract; version `assistant.tools.api`.
-- [x] Implement the concrete LLM adapters (`ollama`, `deepseek`) and the SQLite provider; the RAG adapter is still pending (*Implementation order* below).
+- [x] Implement the concrete LLM adapters (`ollama`, `deepseek`), the SQLite provider and the memory adapter over the retrieval-only RAG library (*Implementation order* below).
 - [ ] Move the default config file to `$XDG_CONFIG_HOME/assistant/config.json` (see `settings.py` note).
 - [x] Extend the pre-commit hook with ruff, mypy and pytest; hooks resolve the environment via `scripts/precommit.sh` and skip `docs/` for whitespace.
 - [x] Adopt the branch model `feature/<slug>` → `dev` → `main`, the commit labels (`feature`, `fix`, `tests`, `docs`, `release`) and the `commit-msg` check (`docs/WORKFLOW.md`).
@@ -29,8 +29,9 @@ Unchecked items are planned, not implementation claims.
 - [x] §12 step 1b — `OllamaProvider`: non-streaming `generate`, tool specs and tool calls, capabilities declared by `provider_config`, provider error translation; contract tests through `httpx.MockTransport`.
 - [x] §12 step 1b — remote LLM adapter: `DeepseekLLMProvider` (OpenAI-compatible), API key from `llm.api_key` or the environment variable named by `provider_config.api_key_env` (EC-09); the placeholder `remote` name was replaced.
 - [x] §12 step 2 — `init_schema()` runs at startup and a default persona is seeded. `build_assistant` is `async` and calls `Assistant.start()`, so a store written by a newer build fails startup instead of surfacing in `health()` (ADR-024); the seed is insert-only, so a user-edited default persona survives restarts.
-- [ ] §12 step 3 — RAG: retrieval-only changes in the library (`RAG_EDIT_PLAN.md`) and `memory/rag_adapter.py`; recall, index, delete and chat purge verified with `InMemoryRetriever` and then with the real library.
+- [x] §12 step 3 — RAG: retrieval-only changes in the library (`RAG_EDIT_PLAN.md`, branch `feature/retrieval-only-library`) and `memory/rag_adapter.py`; recall, index, delete and `MemoryService.purge_chat` verified with `InMemoryRetriever` and then with the real installed library. The library ships as its own wheel and is declared as a PEP 508 git dependency (`documentation-helper`, pinned to the feature branch until the first tag), so `poetry install` covers it; its metadata-filter cost, the sqlite-vec `k ≤ 4096` fallback and the remaining limitations are recorded in `RAG_EDIT_PLAN.md`. Follow-up: call `purge_chat` from `Assistant.delete_chat` so a deleted chat's turn embeddings leave the index (ADR-025).
 - [ ] §12 step 3 — context budget: calibrated token counting and tool schemas counted in the budget.
+- [ ] §12 step 3 — inject recall into the chat context (`FactsSource` / `DialogueMemorySource` still return `[]`), add a persona-independent recall path for global facts (`persona_id=None`), and call `MemoryService.purge_chat` from `Assistant.delete_chat` (MEMORY.md "Known gaps").
 - [ ] §12 step 4 — persona expressions end to end: persist the mapping, decide the trigger encoding (ADR-016), keep the safe fallback.
 - [ ] - Using (`NOTES_EDIT_PLAN.md`) edit the existing tool and implement as the library
 - [x] §12 step 5 — unified tool API, `TOOLS` modules, Markdown writer and the bounded tool loop (ADR-020).
