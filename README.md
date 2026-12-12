@@ -44,7 +44,10 @@ SOCK=${ASSISTANT_TRANSPORT__SOCKET_PATH:-$XDG_RUNTIME_DIR/assistant/api.sock}
 # 1. the socket exists and is private (mode comes from transport.socket_mode)
 ls -l "$SOCK"                                  # srw------- ... api.sock
 
-# 2. providers: retriever_ok=false is expected until the RAG adapter lands
+# 2. providers: llm_ok/database_ok are real probes; retriever_ok stays true
+#    because the memory probe is answered locally — a missing library or an
+#    incomplete provider_config surfaces on the first real recall (see
+#    "Memory and retrieval")
 curl -s --unix-socket "$SOCK" http://localhost/health | jq
 
 # 3. startup seeded the default persona
@@ -72,9 +75,53 @@ curl -s -w ' %{http_code}\n' --unix-socket "$SOCK" -H 'Content-Type: application
 
 Any other socket-aware client works too, for example `httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=str(sock)))`.
 
-### What you will see while the RAG adapter is a stub
+### Memory and retrieval
 
-- `GET /memories` stays `[]` and `POST /memories` answers `500`: the memory layer ends in `RagRetriever.index_text`, which raises `NotImplementedError` until [RAG_EDIT_PLAN.md](docs/architecture/RAG_EDIT_PLAN.md) is implemented. A chat turn degrades instead — the same failure shows up as a `warnings` entry in its `200` response.
+Memory is retrieval-only: `RagRetriever` imports the
+`documentation-helper` package in-process and never calls its answer pipeline.
+The package is declared in `pyproject.toml` as a PEP 508 git dependency, so
+`poetry install` installs it — re-run `poetry lock` after a library change.
+For local development without installing, `PYTHONPATH=../AI_documentation_helper/src`
+still works. Configure the backend in `config.json`:
+
+```json
+"rag": {
+  "retriever": "rag",
+  "top_k": 5,
+  "provider_config": {
+    "db_provider": "sqlite",
+    "db_path": "data/rag_store.db",
+    "uploads_dir": "data/rag_uploads",
+    "embedding_provider": "ollama",
+    "embedding_model": "bge-m3",
+    "embedding_url": "http://localhost:11434",
+    "embedding_dim": 1024
+  }
+}
+```
+
+`embedding_model` is required and is independent of `llm.model`: a chat model
+cannot produce embeddings. Without an importable library or a valid
+`provider_config`:
+
+- `POST /memories` answers `500 memory_index_error` (or `config_error`) and
+  nothing is persisted.
+- A chat turn still answers `200` with a `warnings` entry, because the turn is
+  persisted before it is indexed (EC-11).
+- `GET /memories` keeps listing the facts stored in the assistant database.
+- `health()` cannot detect a broken retriever: its `top_k=0` probe returns `[]`
+  before the library is touched, so `retriever_ok` stays `true` even when the
+  library or `provider_config` is broken — the failure surfaces on the first real
+  recall as `memory_index_error`/`config_error`.
+
+Recall is filtered by `kind`, `persona_id`, `chat_id` and `message_id`. The filter
+runs after the vector scan, so a very selective filter costs a full scan (tens of
+milliseconds unfiltered, a few hundred for a rare match on a large store);
+measurements, the KNN `k` cap and the remaining library limits are in
+[docs/architecture/RAG_EDIT_PLAN.md](docs/architecture/RAG_EDIT_PLAN.md).
+
+### Other behaviour
+
 - An LLM that is down or misconfigured (model not pulled, wrong `llm.provider_config.url`) produces a typed `provider_unavailable`/`provider_error` envelope instead of a traceback on the wire.
 - `GET /chats/<unknown>/messages` answers `200 []`; only unknown personas produce `not_found`.
 

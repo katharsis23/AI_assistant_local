@@ -32,6 +32,8 @@ Verify environment details before reproducing experiments. Do not assume Windows
 
 Use Poetry and `pyproject.toml` for Python dependencies and `shell.nix` for development environment dependencies. Keep lockfiles under version control when generated. Declare external runtime requirements separately. Ask before adding dependencies; never silently install global packages or modify the host system.
 
+A dependency hosted in another repository of this project is declared as a PEP 508 direct git reference with an explicit ref (`documentation-helper @ git+ssh://git@github.com/katharsis23/AI-documentation-helper.git@<tag-or-branch>`, ADR-025) — never vendored, never copied in, never a `path` dependency, and never installed by hand. Because the lock resolves that ref to a commit, a library change only reaches the environment after `poetry lock` + `poetry install`; commit `poetry.lock` together with the `pyproject.toml` change and never edit the lock by hand. The documented `PYTHONPATH=../AI_documentation_helper/src` shortcut is for local debugging only: tests and CI must exercise the installed distribution.
+
 ## Workflow
 
 1. Read the agent index and relevant instructions, decisions and edge cases.

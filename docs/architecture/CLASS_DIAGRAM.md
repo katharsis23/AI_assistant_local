@@ -625,9 +625,9 @@ tests/
 
 ---
 
-## 8. Changes needed in the RAG library **[NEW]**
+## 8. Changes needed in the RAG library
 
-I have not seen the RAG code (the uploaded coursework file contains only the title page), so this is a contract to check against the real library, not a description of it.
+> **Status:** implemented in `documentation-helper` 0.2.0. The library was audited against the contract below and the concrete outcome — public retrieval API, persisted metadata, distribution and limitations — is recorded in the [RAG edit plan](RAG_EDIT_PLAN.md#distribution). The text below is kept as the requirement it was verified against, not as a pending plan; the assistant imports `documentation_helper.retrieval.RagRetriever` and never the answer pipeline.
 
 **Goal:** the library exposes retrieval as a first-class public operation. The assistant never calls its answer-generation pipeline.
 
