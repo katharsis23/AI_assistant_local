@@ -27,6 +27,7 @@ Verify environment details before reproducing experiments. Do not assume Windows
 5. Avoid unrelated refactoring and unnecessary dependencies.
 6. Prefer simple factories and shared startup settings. Do not introduce DI containers, protocols for every class, or separate packages without a demonstrated need.
 7. Keep FastAPI transport-only; test core behavior independently. The Qt bridge is equally thin: it calls only `assistant.api` and carries the validated DTOs (ADR-023).
+8. Log through `assistant.logging.get_logger("<tag>")`, never a bare `print`. `INFO` carries metadata only (paths, counts, durations, codes); prompts, replies, tool arguments and secrets stay out of it. Unexpected exceptions are logged with their traceback and returned as a typed error envelope (ADR-027); `ASSISTANT_LOG_LEVEL=DEBUG` is a local debugging mode, not a default.
 
 ## Dependency handling
 

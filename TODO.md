@@ -3,6 +3,7 @@
 Unchecked items are planned, not implementation claims.
 
 ## Foundation
+- [ ] **Persona welcome message (proposed, out of the current MVP scope):** store an optional opening message on the persona and show it by the clients when a chat is created or first opened, before the first user turn.
 - [ ] Review architecture decisions and confirm proposed memory/tool policies.
 - [x] Audit reusable RAG, notes, FastAPI and QML code and licenses.
 - [x] Initialize Poetry, verify the Nix shell and test tooling (pytest/ruff/mypy).
@@ -16,6 +17,7 @@ Unchecked items are planned, not implementation claims.
 - [x] Implement the concrete LLM adapters (`ollama`, `deepseek`), the SQLite provider and the memory adapter over the retrieval-only RAG library (*Implementation order* below).
 - [ ] Move the default config file to `$XDG_CONFIG_HOME/assistant/config.json` (see `settings.py` note).
 - [x] Extend the pre-commit hook with ruff, mypy and pytest; hooks resolve the environment via `scripts/precommit.sh` and skip `docs/` for whitespace.
+- [x] Structured console logging (`assistant.logging`, tags `server`/`transport`/`core`/`llm`/`database`/`retriever`/`tools`), one request line with an `X-Request-ID`, and a typed `internal_error` envelope with a logged traceback for unexpected exceptions (ADR-027).
 - [x] Adopt the branch model `feature/<slug>` → `dev` → `main`, the commit labels (`feature`, `fix`, `tests`, `docs`, `release`) and the `commit-msg` check (`docs/WORKFLOW.md`).
 - [ ] Tag the first release (`v0.1.0`) once `dev` is merged into `main`, and enable the `commit-msg` hook in each clone from the Nix environment (`nix-shell --run "pre-commit install --hook-type commit-msg"`).
 
@@ -47,4 +49,4 @@ Streaming, Faster Whisper, centralized permissions, sandboxing, hot reload, dist
 
 Known defect, unrelated to the client: `tests/test_memory.py` fails at collection with `ImportError: cannot import name 'RagBackendSettings' from 'assistant.memory.rag_adapter'` (it still targets the old `documentation_helper` RAG surface, which the memory refactor replaced). Reproduces at HEAD in both `.venv` and the Nix shell; run the suite with `--ignore=tests/test_memory.py` until the module is rewritten or removed.
 
-Retriever skeleton versus the documents: `memory/rag_adapter.py` raises `NotImplementedError` from every method, `documentation-helper` is absent from `pyproject.toml`, and [RAG_EDIT_PLAN.md](docs/architecture/RAG_EDIT_PLAN.md) calls itself "plan only", while `MEMORY.md` ("Memory policy (implemented)", "RAG adaptation"), the Foundation item and §12 step 3 claim a working library integration. Measured against the current tree: `GET /health` reports `retriever_ok: false`, and `POST /chat`, `POST /memories` and `DELETE /chats/{id}` answer a plain `500 Internal Server Error` because `NotImplementedError` bypasses the typed envelope. The README now carries a status note; the architecture documents still need aligning (or the adapter implementing). Related follow-up: decide whether unexpected exceptions should map to a typed `internal_error` envelope instead of Starlette's bare `500`.
+Retriever skeleton versus the documents: `memory/rag_adapter.py` raises `NotImplementedError` from every method, `documentation-helper` is absent from `pyproject.toml`, and [RAG_EDIT_PLAN.md](docs/architecture/RAG_EDIT_PLAN.md) calls itself "plan only", while `MEMORY.md` ("Memory policy (implemented)", "RAG adaptation"), the Foundation item and §12 step 3 claim a working library integration. Measured against the current tree: `GET /health` reports `retriever_ok: false`, and `POST /chat`, `POST /memories` and `DELETE /chats/{id}` return the typed `500 internal_error` envelope naming `RagRetriever.<method>`; the server logs the full traceback (ADR-027). The README carries a status note; the architecture documents still need aligning (or the adapter implementing). The related follow-up is resolved: unexpected exceptions now map to `internal_error` instead of Starlette's bare `500`.

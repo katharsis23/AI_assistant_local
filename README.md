@@ -10,7 +10,7 @@ Enter the Nix shell with `nix-shell`, then run `poetry install`. Dependencies in
 
 ## Running the API
 
-`python -m assistant.adapters.fastapi` starts the FastAPI adapter on a Unix domain socket (default `$XDG_RUNTIME_DIR/assistant/api.sock`, mode `0600`; no TCP port is opened, ADR-023). Startup migrates the database and seeds the default persona, and the process stops with a typed error if either step fails (ADR-024). Put `transport.socket_path` in `config.json` or `ASSISTANT_TRANSPORT__SOCKET_PATH` in the environment to move the socket; `transport.tcp_debug` opens a loopback port for debugging only. See [docs/architecture/TRANSPORT_UI.md](docs/architecture/TRANSPORT_UI.md) for the routes and the error envelope.
+`python -m assistant.adapters.fastapi` starts the FastAPI adapter on a Unix domain socket (default `$XDG_RUNTIME_DIR/assistant/api.sock`, mode `0600`; no TCP port is opened, ADR-023). Startup migrates the database and seeds the default persona, and the process stops with a typed error if either step fails (ADR-024). Put `transport.socket_path` in `config.json` or `ASSISTANT_TRANSPORT__SOCKET_PATH` in the environment to move the socket; `transport.tcp_debug` opens a loopback port for debugging only. For development, `fish scripts/dev.fish` starts this service together with the Tauri client (`--web` for the browser preview). See [docs/architecture/TRANSPORT_UI.md](docs/architecture/TRANSPORT_UI.md) for the routes and the error envelope.
 
 ### Start it
 
@@ -29,10 +29,15 @@ ASSISTANT_DATABASE__PATH=/tmp/assistant-dev/assistant.db \
 Without `XDG_RUNTIME_DIR` the socket falls back to `/tmp/assistant-<uid>/api.sock`. The runner logs the endpoint it bound, so the path can be copied straight from its output:
 
 ```text
-INFO:     Serving the assistant API on the Unix socket /run/user/1000/assistant/api.sock (mode 0600).
+14:26:43 INFO    assistant.server: Serving the assistant API on the Unix socket /run/user/1000/assistant/api.sock (mode 0600).
 INFO:     Started server process [1234]
 INFO:     Application startup complete.
+14:26:43 INFO    assistant.server: assistant application ready
+14:26:44 INFO    assistant.server: [c26d8364] GET /health -> 200 (6.9 ms)
 ```
+
+Each request gets one structured line with a request id; the `Logging` section
+below lists the subsystem tags and the `DEBUG` mode.
 
 ### Manual smoke test
 
@@ -44,10 +49,9 @@ SOCK=${ASSISTANT_TRANSPORT__SOCKET_PATH:-$XDG_RUNTIME_DIR/assistant/api.sock}
 # 1. the socket exists and is private (mode comes from transport.socket_mode)
 ls -l "$SOCK"                                  # srw------- ... api.sock
 
-# 2. providers: llm_ok/database_ok are real probes; retriever_ok stays true
-#    because the memory probe is answered locally — a missing library or an
-#    incomplete provider_config surfaces on the first real recall (see
-#    "Memory and retrieval")
+# 2. providers: llm_ok/database_ok/retriever_ok are real probes. The current
+#    RagRetriever is still a skeleton (TODO.md, "Known defect"), so retriever_ok
+#    is false and details explains why; see "Memory and retrieval" below.
 curl -s --unix-socket "$SOCK" http://localhost/health | jq
 
 # 3. startup seeded the default persona
@@ -77,6 +81,16 @@ Any other socket-aware client works too, for example `httpx.AsyncClient(transpor
 
 ### Memory and retrieval
 
+> **Status (2026-12-13):** `src/assistant/memory/rag_adapter.py` is still a
+> skeleton: every method raises `NotImplementedError`, and
+> `documentation-helper` is not declared in `pyproject.toml`. The text below
+> describes the intended adapter, not the current tree. Measured against the
+> current tree: `GET /health` reports `retriever_ok: false` with the pending
+> message in `details`, and `/chat`, `POST /memories` and `DELETE /chats/{id}`
+> return a `500 internal_error` envelope naming `RagRetriever.<method>`. This is
+> recorded in TODO.md ("Known defect"); the logging below is what makes it
+> visible instead of a bare 500.
+
 Memory is retrieval-only: `RagRetriever` imports the
 `documentation-helper` package in-process and never calls its answer pipeline.
 The package is declared in `pyproject.toml` as a PEP 508 git dependency, so
@@ -104,17 +118,21 @@ still works. Configure the backend in `config.json`:
 cannot produce embeddings. Without an importable library or a valid
 `provider_config`:
 
-- `POST /memories` answers `500 memory_index_error` (or `config_error`) and
-  nothing is persisted.
+- Once the adapter is implemented, `POST /memories` answers
+  `500 memory_index_error` (or `config_error`) and nothing is persisted; the
+  current skeleton surfaces the same operation as `500 internal_error` with the
+  "is pending" message.
 - A chat turn fails at recall with `config_error`/`memory_index_error` before
   generation when the library or `provider_config` is broken; an indexing
   failure after a successful answer still yields `200` with a `warnings` entry
   (EC-11).
 - `GET /memories` keeps listing the facts stored in the assistant database.
-- `health()` cannot detect a broken retriever: its `top_k=0` probe returns `[]`
-  before the library is touched, so `retriever_ok` stays `true` even when the
-  library or `provider_config` is broken — the failure surfaces on the first real
-  recall as `memory_index_error`/`config_error`.
+- With the adapter implemented, `health()` cannot detect a broken retriever: its
+  `top_k=0` probe returns `[]` before the library is touched, so `retriever_ok`
+  stays `true` even when the library or `provider_config` is broken — the
+  failure surfaces on the first real recall as
+  `memory_index_error`/`config_error`. The current skeleton raises before that,
+  so `retriever_ok` is `false`.
 
 Recall is filtered by `kind`, `persona_id`, `chat_id` and `message_id`. A global
 fact uses the `__global__` sentinel tag (the store drops `None` values) and is
@@ -148,6 +166,36 @@ ls "$SOCK"                                          # No such file or directory
 The `pgrep` calls match every instance of the module, so stop your normal server (or check the `pgrep` output first) before running this block.
 
 `pytest tests/test_transport_socket.py tests/test_fastapi_transport.py tests/test_api_smoke.py -q` automates the same checks.
+
+## Logging
+
+The backend configures the standard-library logger once at startup
+(`assistant.logging.configure_logging`). Every line carries its subsystem in the
+logger name, and `INFO` never contains prompts, replies, arguments or secrets:
+
+| Logger | What it reports |
+|---|---|
+| `assistant.server` | startup/shutdown and one line per API request: `[1a2b3c4d] POST /chat -> 200 (12.3 ms)` |
+| `assistant.transport` | Python `ClientAdapter` calls (scripts; the future Qt bridge) |
+| `assistant.core` | chat turns and tool-loop iterations |
+| `assistant.llm` | provider, model, message/tool counts, finish reason and duration; provider HTTP errors |
+| `assistant.database` | store open/migrations and per-operation timings; SQL failures with tracebacks |
+| `assistant.retriever` | recall/index/purge calls and RAG adapter failures |
+| `assistant.tools` | tool calls, outcomes and timings (arguments and output at `DEBUG`) |
+
+`ASSISTANT_LOG_LEVEL=DEBUG` (or `configure_logging("DEBUG")`) adds truncated
+prompt/reply previews and per-operation timings. Treat it as a local debugging
+mode: prompts may contain personal data. In the Tauri client the Rust transport
+prints `[transport] POST /chat -> 200 (…)` to the `tauri dev` terminal and the
+TypeScript client logs `[client]` command timings to the WebView console.
+
+An unexpected exception no longer becomes a bare `500 Internal Server Error`: it
+is logged with its traceback and returned as the shared envelope
+`{"code":"internal_error","message":"RuntimeError: … (request 1a2b3c4d)"}`. The
+`X-Request-ID` header carries the same id, so a client error can be matched to
+the backend log. With `fish scripts/dev.fish` the backend log is mirrored into
+the launcher terminal automatically (file:
+`/tmp/assistant-dev-backend-<uid>.log`).
 
 ## Branching and commits
 

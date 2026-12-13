@@ -14,6 +14,7 @@ Status: architectural direction agreed; implementation details remain incrementa
 | Tool calling and trust | [Tools](architecture/TOOLS.md) |
 | Notes generation | [Tools](architecture/TOOLS.md), [Notes edit plan](architecture/NOTES_EDIT_PLAN.md) |
 | FastAPI and QML | [Transport and UI](architecture/TRANSPORT_UI.md) |
+| Client contract, multiple clients | [Clients](architecture/CLIENTS.md) |
 | Unresolved choices | [Open questions](architecture/OPEN_QUESTIONS.md) |
 
 Do not load all documents by default. Exact class signatures, package layout and schemas are intentionally deferred.
