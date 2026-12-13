@@ -13,7 +13,7 @@ Use this file as a routing table, not as a substitute for the referenced documen
 | Memory or context | [Memory](architecture/MEMORY.md), [persistence](architecture/PERSISTENCE.md), [RAG edit plan](architecture/RAG_EDIT_PLAN.md) |
 | Persona or expression | [Personas](architecture/PERSONAS.md), relevant persistence/UI sections |
 | Database | [Persistence](architecture/PERSISTENCE.md), provider contracts |
-| API or GUI | [Transport/UI](architecture/TRANSPORT_UI.md), relevant core section |
+| API or GUI | [Transport/UI](architecture/TRANSPORT_UI.md), [Qt client](architecture/QT_CLIENT.md), relevant core section |
 | Experiments or model selection | [Research](RESEARCH.md) |
 | Planning | [TODO](../TODO.md) |
 | Environment or dependencies | Development rules, root `shell.nix`, `pyproject.toml`, `scripts/precommit.sh` (hook runner) |

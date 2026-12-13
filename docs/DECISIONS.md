@@ -29,6 +29,7 @@
 | ADR-023 | FastAPI stays the transport adapter; uvicorn serves it on a Unix domain socket by default and the Qt bridge uses the same validated DTOs | Accepted | Pending | Yes |
 | ADR-024 | Startup owns schema migration and the default-persona seed: `build_assistant` is async, `Assistant.start()` fails fast, the seed is insert-only | Accepted | Pending | Yes |
 | ADR-025 | Memory index distributed as a separate package consumed through a pinned PEP 508 git dependency; retrieval filters applied after the vector scan with an exact fallback | Accepted | Pending | Yes |
+| ADR-026 | Client must be abstract and do not depend on realization | Accepted | Pending | Yes |
 
 Accepted means a stated project direction, not a claim of implementation. For substantial decisions, create a separate file under `docs/decisions/` and link it here.
 

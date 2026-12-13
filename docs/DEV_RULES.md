@@ -13,7 +13,7 @@
 | Swap | 17.47 GiB (reported) |
 | Shell | fish 4.8.1 |
 | Python | 3.13.15 verified in the Nix shell (in-project `.venv`) |
-| Qt/QML | TBD |
+| Qt/QML | Qt 6.11.1 / PySide6 6.11.1 from `nix-shell` (pip wheels do not run on NixOS) |
 | Poetry | 2.4.1 |
 
 Verify environment details before reproducing experiments. Do not assume Windows compatibility.
