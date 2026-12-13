@@ -9,12 +9,16 @@ turn's :class:`ToolContext` and converts failures into structured
 from __future__ import annotations
 
 from collections.abc import Iterable
+from time import perf_counter
 
 from pydantic import ValidationError
 
 from assistant.errors import ConfigError
+from assistant.logging import get_logger, preview
 from assistant.models import ToolCall, ToolSpec
 from assistant.tools.api import Tool, ToolContext, ToolResult
+
+logger = get_logger("tools")
 
 
 class ToolRegistry:
@@ -58,6 +62,7 @@ class ToolExecutor:
     async def execute(self, call: ToolCall, context: ToolContext) -> ToolResult:
         tool = self._registry.get(call.name)
         if tool is None:
+            logger.warning("unknown tool requested name=%s", call.name)
             return ToolResult(ok=False, error=f"Unknown tool {call.name!r}.")
         return await self.execute_tool(tool, call, context)
 
@@ -68,8 +73,20 @@ class ToolExecutor:
         try:
             args = tool.args_model.model_validate(call.arguments)
         except ValidationError as exc:
+            logger.warning("tool=%s invalid arguments", tool.name)
+            logger.debug("tool=%s argument error: %s", tool.name, preview(exc))
             return ToolResult(ok=False, error=f"Invalid arguments: {exc}")
+        started = perf_counter()
         try:
-            return await tool.execute(args, context)
+            result = await tool.execute(args, context)
         except Exception as exc:  # tool failures are data, never crashes
+            logger.exception("tool=%s raised", tool.name)
             return ToolResult(ok=False, error=f"{type(exc).__name__}: {exc}")
+        elapsed = (perf_counter() - started) * 1000
+        if result.ok:
+            logger.info("tool=%s ok duration_ms=%.0f", tool.name, elapsed)
+            logger.debug("tool=%s output: %s", tool.name, preview(result.output or ""))
+        else:
+            logger.warning("tool=%s failed duration_ms=%.0f", tool.name, elapsed)
+            logger.debug("tool=%s error: %s", tool.name, preview(result.error or ""))
+        return result

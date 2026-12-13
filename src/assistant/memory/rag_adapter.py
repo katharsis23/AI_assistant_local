@@ -12,8 +12,11 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from assistant.config.settings import Settings
+from assistant.logging import get_logger
 from assistant.memory.protocol import Retriever
 from assistant.models import RetrievedChunk
+
+logger = get_logger("retriever")
 
 _PENDING = (
     "RagRetriever.{} is pending the RAG library changes "
@@ -33,7 +36,7 @@ class RagRetriever(Retriever):
         top_k: int = 5,
         filters: Mapping[str, Any] | None = None,
     ) -> list[RetrievedChunk]:
-        raise NotImplementedError(_PENDING.format("retrieve"))
+        raise _pending("retrieve")
 
     async def index_text(
         self,
@@ -41,10 +44,16 @@ class RagRetriever(Retriever):
         text: str,
         metadata: Mapping[str, Any] | None = None,
     ) -> None:
-        raise NotImplementedError(_PENDING.format("index_text"))
+        raise _pending("index_text")
 
     async def delete(self, doc_ids: Sequence[str]) -> None:
-        raise NotImplementedError(_PENDING.format("delete"))
+        raise _pending("delete")
 
     async def delete_where(self, filters: Mapping[str, Any]) -> None:
-        raise NotImplementedError(_PENDING.format("delete_where"))
+        raise _pending("delete_where")
+
+
+def _pending(method: str) -> NotImplementedError:
+    """Log the call site before surfacing the unimplemented adapter."""
+    logger.error("retriever.%s is not implemented yet (RAG_EDIT_PLAN.md)", method)
+    return NotImplementedError(_PENDING.format(method))

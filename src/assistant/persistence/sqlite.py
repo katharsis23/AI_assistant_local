@@ -27,6 +27,7 @@ import sqlite3
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from time import perf_counter
 from typing import Any, TypeVar
 from uuid import uuid4
 
@@ -34,6 +35,7 @@ from pydantic import ValidationError
 
 from assistant.config.settings import Settings
 from assistant.errors import StorageError
+from assistant.logging import get_logger
 from assistant.models import (
     Chat,
     MemoryEntry,
@@ -44,6 +46,8 @@ from assistant.models import (
     ToolCall,
 )
 from assistant.persistence.protocol import DatabaseProvider
+
+logger = get_logger("database")
 
 T = TypeVar("T")
 
@@ -178,6 +182,7 @@ class SQLiteProvider(DatabaseProvider):
 
     async def init_schema(self) -> None:
         """Open the database and apply pending migrations (idempotent)."""
+        logger.info("initialising the database at %s", self._path)
         async with self._lock:
             await asyncio.to_thread(self._connect)
 
@@ -187,18 +192,21 @@ class SQLiteProvider(DatabaseProvider):
             connection, self._connection = self._connection, None
         if connection is not None:
             await asyncio.to_thread(connection.close)
+            logger.debug("closed the database at %s", self._path)
 
     async def get_persona(self, persona_id: str) -> Persona | None:
         row = await self._run(
             lambda connection: connection.execute(
                 _SQL_SELECT_PERSONA, (persona_id,)
-            ).fetchone()
+            ).fetchone(),
+            op="get_persona",
         )
         return None if row is None else _persona(row)
 
     async def list_personas(self) -> list[Persona]:
         rows = await self._run(
-            lambda connection: connection.execute(_SQL_SELECT_PERSONAS).fetchall()
+            lambda connection: connection.execute(_SQL_SELECT_PERSONAS).fetchall(),
+            op="list_personas",
         )
         return [_persona(row) for row in rows]
 
@@ -213,38 +221,46 @@ class SQLiteProvider(DatabaseProvider):
             json.dumps(persona.expressions),
         )
         await self._run(
-            lambda connection: connection.execute(_SQL_UPSERT_PERSONA, params)
+            lambda connection: connection.execute(_SQL_UPSERT_PERSONA, params),
+            op="upsert_persona",
         )
         return persona
 
     async def delete_persona(self, persona_id: str) -> None:
         await self._run(
-            lambda connection: connection.execute(_SQL_DELETE_PERSONA, (persona_id,))
+            lambda connection: connection.execute(_SQL_DELETE_PERSONA, (persona_id,)),
+            op="delete_persona",
         )
 
     async def create_chat(self, persona_id: str) -> Chat:
         chat = Chat(id=uuid4().hex, persona_id=persona_id)
         params = (chat.id, chat.persona_id, _iso(chat.created_at))
-        await self._run(lambda connection: connection.execute(_SQL_INSERT_CHAT, params))
+        await self._run(
+            lambda connection: connection.execute(_SQL_INSERT_CHAT, params),
+            op="create_chat",
+        )
         return chat
 
     async def get_chat(self, chat_id: str) -> Chat | None:
         row = await self._run(
             lambda connection: connection.execute(
                 _SQL_SELECT_CHAT, (chat_id,)
-            ).fetchone()
+            ).fetchone(),
+            op="get_chat",
         )
         return None if row is None else _chat(row)
 
     async def list_chats(self) -> list[Chat]:
         rows = await self._run(
-            lambda connection: connection.execute(_SQL_SELECT_CHATS).fetchall()
+            lambda connection: connection.execute(_SQL_SELECT_CHATS).fetchall(),
+            op="list_chats",
         )
         return [_chat(row) for row in rows]
 
     async def delete_chat(self, chat_id: str) -> None:
         await self._run(
-            lambda connection: connection.execute(_SQL_DELETE_CHAT, (chat_id,))
+            lambda connection: connection.execute(_SQL_DELETE_CHAT, (chat_id,)),
+            op="delete_chat",
         )
 
     async def add_message(self, chat_id: str, message: Message) -> StoredMessage:
@@ -260,7 +276,8 @@ class SQLiteProvider(DatabaseProvider):
             _iso(stored.created_at),
         )
         await self._run(
-            lambda connection: connection.execute(_SQL_INSERT_MESSAGE, params)
+            lambda connection: connection.execute(_SQL_INSERT_MESSAGE, params),
+            op="add_message",
         )
         return stored
 
@@ -269,14 +286,16 @@ class SQLiteProvider(DatabaseProvider):
         rows = await self._run(
             lambda connection: connection.execute(
                 _SQL_SELECT_MESSAGES, (chat_id, max(0, limit))
-            ).fetchall()
+            ).fetchall(),
+            op="get_messages",
         )
         return [_stored_message(row) for row in reversed(rows)]
 
     async def upsert_memory_entry(self, entry: MemoryEntry) -> MemoryEntry:
         params = (entry.id, entry.persona_id, entry.text, _iso(entry.created_at))
         await self._run(
-            lambda connection: connection.execute(_SQL_UPSERT_MEMORY_ENTRY, params)
+            lambda connection: connection.execute(_SQL_UPSERT_MEMORY_ENTRY, params),
+            op="upsert_memory_entry",
         )
         return entry
 
@@ -288,13 +307,15 @@ class SQLiteProvider(DatabaseProvider):
             rows = await self._run(
                 lambda connection: connection.execute(
                     _SQL_SELECT_MEMORY_ENTRIES
-                ).fetchall()
+                ).fetchall(),
+                op="list_memory_entries",
             )
         else:
             rows = await self._run(
                 lambda connection: connection.execute(
                     _SQL_SELECT_MEMORY_ENTRIES_BY_PERSONA, (persona_id,)
-                ).fetchall()
+                ).fetchall(),
+                op="list_memory_entries",
             )
         return [_memory_entry(row) for row in rows]
 
@@ -302,21 +323,32 @@ class SQLiteProvider(DatabaseProvider):
         await self._run(
             lambda connection: connection.execute(
                 _SQL_DELETE_MEMORY_ENTRY, (memory_id,)
-            )
+            ),
+            op="delete_memory_entry",
         )
 
-    async def _run(self, operation: Callable[[sqlite3.Connection], T]) -> T:
+    async def _run(self, operation: Callable[[sqlite3.Connection], T], *, op: str) -> T:
         """Run one synchronous operation in a worker thread, serialised.
 
         ``sqlite3`` failures are translated here, so no driver exception
-        escapes the persistence boundary (EC-07).
+        escapes the persistence boundary (EC-07). The operation name (never the
+        SQL or its parameters) and the duration go to the ``database`` log;
+        failures keep their traceback.
         """
+        started = perf_counter()
         async with self._lock:
             connection = await asyncio.to_thread(self._connect)
             try:
-                return await asyncio.to_thread(operation, connection)
+                result = await asyncio.to_thread(operation, connection)
             except sqlite3.Error as exc:
+                logger.exception("database op=%s failed", op)
                 raise StorageError(f"SQLite operation failed: {exc}") from exc
+        logger.debug(
+            "database op=%s duration_ms=%.2f",
+            op,
+            (perf_counter() - started) * 1000,
+        )
+        return result
 
     def _connect(self) -> sqlite3.Connection:
         """Open and prepare the connection once (runs in a worker thread)."""
@@ -352,6 +384,7 @@ class SQLiteProvider(DatabaseProvider):
             connection.close()
             raise
         self._connection = connection
+        logger.info("opened the SQLite database at %s", self._path)
         return connection
 
     @staticmethod
@@ -362,6 +395,10 @@ class SQLiteProvider(DatabaseProvider):
             raise StorageError(
                 f"The database schema version {version} is newer than this build "
                 f"supports ({_SCHEMA_VERSION}); refusing to modify it (EC-07)."
+            )
+        if version < _SCHEMA_VERSION:
+            logger.info(
+                "applying database migrations v%d -> v%d", version, _SCHEMA_VERSION
             )
         for index in range(version, _SCHEMA_VERSION):
             connection.executescript(_MIGRATIONS[index])

@@ -11,12 +11,14 @@ failures never abort the turn (EC-04).
 from __future__ import annotations
 
 from collections.abc import Callable
+from time import perf_counter
 
 from assistant.config.settings import Settings
 from assistant.core.context import ContextBuilder
 from assistant.core.expression import ExpressionResolver
 from assistant.errors import InvalidRequest
 from assistant.llm.protocol import LLMProvider, LLMRequest, LLMResponse
+from assistant.logging import get_logger
 from assistant.memory.service import MemoryService
 from assistant.models import (
     ChatRequest,
@@ -31,6 +33,8 @@ from assistant.persistence.controller import DatabaseController
 from assistant.tools.api import Tool, ToolContext, ToolResult
 from assistant.tools.expression import SET_EXPRESSION_TOOL, SetExpressionTool
 from assistant.tools.registry import ToolExecutor, ToolRegistry
+
+logger = get_logger("core")
 
 
 class ChatPipeline:
@@ -60,6 +64,13 @@ class ChatPipeline:
         self._settings = settings
 
     async def run(self, request: ChatRequest) -> ChatResult:
+        started = perf_counter()
+        logger.info(
+            "chat turn start persona=%s chat=%s text_chars=%d",
+            request.persona_id,
+            request.chat_id or "-",
+            len(request.text),
+        )
         if not request.text.strip():
             raise InvalidRequest("Chat text must not be empty.")
 
@@ -101,9 +112,19 @@ class ChatPipeline:
                 chat_id, request.persona_id, user_message, assistant_message
             )
         except Exception as exc:  # persist-then-index: history is never lost
+            logger.warning("memory indexing failed chat=%s: %s", chat_id, exc)
             warnings.append(f"memory indexing failed: {exc}")
 
         expression = self._expression_resolver.resolve(state.persona, requested)
+        logger.info(
+            "chat turn done chat=%s finish=%s tool_events=%d warnings=%d "
+            "duration_ms=%.0f",
+            chat_id,
+            response.finish_reason,
+            len(tool_events),
+            len(warnings),
+            (perf_counter() - started) * 1000,
+        )
         return ChatResult(
             chat_id=chat_id,
             message=assistant_message,
@@ -137,6 +158,11 @@ class ChatPipeline:
             iterations < self._settings.tools.max_iterations
         ):
             iterations += 1
+            logger.debug(
+                "tool loop iteration=%d calls=%s",
+                iterations,
+                [call.name for call in response.message.tool_calls],
+            )
             await self._controller.append_message(chat_id, response.message)
             messages.append(response.message)
             for call in response.message.tool_calls:
