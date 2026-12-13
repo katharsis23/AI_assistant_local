@@ -13,6 +13,13 @@ dependencies = [
     "uvicorn>=0.30,<1.0",
 ]
 
+[project.optional-dependencies]
+# The desktop client (assistant.adapters.qt) needs Qt; a server-only install
+# does not, and assistant.adapters.qt.client must stay importable without it.
+# On NixOS install the bindings from nixpkgs instead (see shell.nix) so the Qt
+# plugins and the bindings come from one revision.
+qt = ["PySide6>=6.8,<7.0", "qasync>=0.27,<1.0"]
+
 [tool.poetry]
 packages = [{ include = "assistant", from = "src" }]
 
@@ -57,6 +64,7 @@ fixable = ["ALL"]
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]          # package re-exports
 "src/assistant/errors.py" = ["N818"]  # documented error names (CLASS_DIAGRAM §6)
+"src/assistant/adapters/qt/*.py" = ["N802", "N815"]  # QML slot/signal names are camelCase
 "tests/**/*.py" = ["N802", "N806"]
 
 [tool.ruff.lint.isort]
@@ -75,6 +83,12 @@ warn_redundant_casts = true
 warn_unused_ignores = true
 warn_return_any = true
 plugins = ["pydantic.mypy"]
+
+# The Qt adapter imports PySide6/qasync; keep the rest of the project
+# type-checkable in environments where the Qt runtime is not installed.
+[[tool.mypy.overrides]]
+module = ["PySide6.*", "qasync", "qasync.*"]
+ignore_missing_imports = true
 
 # =========== Pytest ============
 [tool.pytest.ini_options]

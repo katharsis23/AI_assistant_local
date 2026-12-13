@@ -1,0 +1,10 @@
+[python]
+required = ["PySide6>=6.8", "qasync", "httpx"]
+[qt]
+minimum = "6.8"
+modules = ["QtQuick", "QtQuick.Controls", "QtQuick.Layouts", "QtQuick.Dialogs", "QtQuick.Window", "QtCore"]
+plugins = ["wayland", "svg"]
+optional = ["qtimageformats"]
+[wayland]
+production = ["layer-shell-qt"]
+requires_native_integration = true

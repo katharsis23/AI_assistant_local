@@ -6,7 +6,7 @@ Start with [Manifesto](docs/MANIFESTO.md), [Architecture](docs/ARCHITECTURE.md) 
 
 ## Development setup
 
-Enter the Nix shell with `nix-shell`, then run `poetry install`. Dependencies install into an in-project `.venv` (Python 3.13). Settings are validated at startup and read from `config.json` (override with `ASSISTANT_CONFIG_FILE`); secrets such as `llm.api_key` (`SecretStr`) must come from `ASSISTANT_LLM__API_KEY` and never be committed. `pre-commit install` enables the local hooks: ruff, ruff format and mypy run on commit, pytest on push. The hooks call `scripts/precommit.sh`, which uses the in-project `.venv` first and falls back to `poetry run` then `nix-shell --run`, so they work from a shell without Poetry on `PATH`; `docs/` is excluded from the whitespace check. Run the checks by hand with `poetry run pytest`, `poetry run ruff format --check src tests`, `poetry run ruff check src tests` and `poetry run mypy src`. License selection is still pending (ADR-005).
+Enter the Nix shell with `nix-shell`, then run `poetry install`. Dependencies install into an in-project `.venv` (Python 3.13). Settings are validated at startup and read from `config.json` (override with `ASSISTANT_CONFIG_FILE`); secrets such as `llm.api_key` (`SecretStr`) must come from `ASSISTANT_LLM__API_KEY` and never be committed. `pre-commit install` enables the local hooks: ruff, ruff format and mypy run on commit, pytest on push. The hooks call `scripts/precommit.sh`, which uses the in-project `.venv` first and falls back to `poetry run` then `nix-shell --run`, so they work from a shell without Poetry on `PATH`; `docs/` is excluded from the whitespace check. Run the checks by hand with `poetry run pytest`, `poetry run ruff format --check src tests`, `poetry run ruff check src tests` and `poetry run mypy src`. `tests/test_memory.py` currently fails at collection because it still imports a class the memory refactor removed, so run `pytest --ignore=tests/test_memory.py` until that module is rewritten or deleted (tracked in [TODO](TODO.md), "Deferred"). License selection is still pending (ADR-005).
 
 ## Running the API
 
@@ -44,16 +44,16 @@ SOCK=${ASSISTANT_TRANSPORT__SOCKET_PATH:-$XDG_RUNTIME_DIR/assistant/api.sock}
 # 1. the socket exists and is private (mode comes from transport.socket_mode)
 ls -l "$SOCK"                                  # srw------- ... api.sock
 
-# 2. providers: llm_ok/database_ok are real probes; retriever_ok stays true
-#    because the memory probe is answered locally — a missing library or an
-#    incomplete provider_config surfaces on the first real recall (see
-#    "Memory and retrieval")
+# 2. providers: llm_ok/database_ok are real probes; retriever_ok is false while
+#    the retriever is a skeleton (see "Memory and retrieval" below)
 curl -s --unix-socket "$SOCK" http://localhost/health | jq
 
 # 3. startup seeded the default persona
 curl -s --unix-socket "$SOCK" http://localhost/personas | jq '.[].id'
 
-# 4. one pipeline turn (needs a reachable Ollama and a pulled llm.model)
+# 4. one pipeline turn: it currently stops at recall with a 500 (skeleton
+#    retriever, see "Memory and retrieval"); a reachable Ollama with the pulled
+#    llm.model is the second prerequisite
 curl -s --unix-socket "$SOCK" -H 'Content-Type: application/json' \
   -d '{"persona_id": "default", "text": "Say hello in three words."}' \
   http://localhost/chat | jq '.chat_id, .message.message.content'
@@ -77,12 +77,23 @@ Any other socket-aware client works too, for example `httpx.AsyncClient(transpor
 
 ### Memory and retrieval
 
-Memory is retrieval-only: `RagRetriever` imports the
-`documentation-helper` package in-process and never calls its answer pipeline.
-The package is declared in `pyproject.toml` as a PEP 508 git dependency, so
-`poetry install` installs it — re-run `poetry lock` after a library change.
-For local development without installing, `PYTHONPATH=../AI_documentation_helper/src`
-still works. Configure the backend in `config.json`:
+**Status: not implemented in this tree.** `memory/rag_adapter.py` still holds the
+skeleton: `RagRetriever` raises `NotImplementedError` for `retrieve`,
+`index_text`, `delete` and `delete_where`, and `documentation-helper` is not a
+dependency of `pyproject.toml` yet — [RAG_EDIT_PLAN.md](docs/architecture/RAG_EDIT_PLAN.md)
+is the plan for the library side. Until it lands:
+
+- `GET /health` answers `200` with `retriever_ok: false` and the exception in
+  `details.retriever`.
+- `POST /chat` persists the user turn, then fails while building context and
+  returns a plain `500` (`NotImplementedError` is not an `AssistantError`, so it
+  bypasses the typed envelope).
+- `POST /memories` and `DELETE /chats/{id}` fail the same way.
+- Chats, personas and message history never touch the retriever and work.
+
+The design is retrieval-only: the chat pipeline recalls facts and dialogue through `MemoryService` and never calls a RAG answer pipeline. The rest of this section describes the intended behaviour and how to configure it once the adapter is implemented.
+
+`RagRetriever` will import the `documentation-helper` package in-process; the package is meant to be declared in `pyproject.toml` as a PEP 508 git dependency, so `poetry install` would install it and a library change would need `poetry lock`. For local development without installing, `PYTHONPATH=../AI_documentation_helper/src` is the intended escape hatch. The planned `config.json` shape:
 
 ```json
 "rag": {
@@ -111,8 +122,8 @@ cannot produce embeddings. Without an importable library or a valid
   failure after a successful answer still yields `200` with a `warnings` entry
   (EC-11).
 - `GET /memories` keeps listing the facts stored in the assistant database.
-- `health()` cannot detect a broken retriever: its `top_k=0` probe returns `[]`
-  before the library is touched, so `retriever_ok` stays `true` even when the
+- `health()` will not detect a broken retriever: its `top_k=0` probe returns `[]`
+  before the library is touched, so `retriever_ok` will stay `true` even when the
   library or `provider_config` is broken — the failure surfaces on the first real
   recall as `memory_index_error`/`config_error`.
 
@@ -148,6 +159,45 @@ ls "$SOCK"                                          # No such file or directory
 The `pgrep` calls match every instance of the module, so stop your normal server (or check the `pgrep` output first) before running this block.
 
 `pytest tests/test_transport_socket.py tests/test_fastapi_transport.py tests/test_api_smoke.py -q` automates the same checks.
+
+## Running the desktop client
+
+The Qt client is a separate process that talks to the same Unix socket as any other client ([docs/architecture/QT_CLIENT.md](docs/architecture/QT_CLIENT.md)). Qt must come from the Nix shell: the PySide6 pip wheel does not load on NixOS, and mixing it with Nix Qt plugins breaks QML loading.
+
+Start the server in one terminal:
+
+```bash
+nix-shell -I nixpkgs=flake:nixpkgs          # PySide6 6.11.1, qasync, the QML tools
+PYTHONPATH=src python -m assistant.adapters.fastapi
+```
+
+Start the side panel in another terminal, from the repository root:
+
+```bash
+nix-shell -I nixpkgs=flake:nixpkgs
+PYTHONPATH=src python -m assistant.adapters.qt.app
+```
+
+The `-I nixpkgs=flake:nixpkgs` flag is only needed when the `<nixpkgs>` channel is not installed; plain `nix-shell` is equivalent otherwise.
+
+`PYTHONPATH=src` is what makes `assistant` importable inside the shell: `poetry install` targets the in-project `.venv`, which deliberately carries no Qt. `ASSISTANT_CONFIG_FILE` and the `ASSISTANT_*` overrides apply to the client as well, so it can be pointed at a scratch instance:
+
+```bash
+ASSISTANT_TRANSPORT__SOCKET_PATH=/tmp/assistant-dev/api.sock \
+  PYTHONPATH=src python -m assistant.adapters.qt.app
+```
+
+The client loads `assistant-ui/qml/AppShell.qml` in place (override the directory with `ASSISTANT_QML_DIR`), registers the `QmlBridge` as the `backend` context property and sets `QT_QUICK_CONTROLS_STYLE=Basic` itself. Closing the window quits the process and closes the HTTP client; the client never starts or stops the server. History, persona and memory panels read real data, but sending a message still fails at recall with a `500` while the retriever is a skeleton (see "Memory and retrieval").
+
+Without a display, confirm that the window and the bridge come up:
+
+```bash
+QT_QPA_PLATFORM=offscreen PYTHONPATH=src timeout 5 python -m assistant.adapters.qt.app
+```
+
+Nothing is drawn, but the client issues `GET /health`, `/personas` and `/chats` against the socket (visible in the server log) and the `timeout` stops it. The QML prototype also renders on its own, without Python: `cd assistant-ui && QT_QUICK_CONTROLS_STYLE=Basic qml qml/preview/Preview.qml`.
+
+Troubleshooting: a `TransportError` or a missing socket file means the server is not running or was started with a different `transport.socket_path`; a blank window means the QML directory (`ASSISTANT_QML_DIR` or `<repo>/assistant-ui/qml`) lacks `AppShell.qml`/`qmldir`; `Could not find color scheme "BreezeLight"` is Qt platform-theme noise from a headless or offscreen run and is harmless.
 
 ## Branching and commits
 
