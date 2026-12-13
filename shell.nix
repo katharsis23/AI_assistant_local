@@ -8,14 +8,17 @@
 #
 # When the `<nixpkgs>` channel is not installed, run
 # `nix-shell -I nixpkgs=flake:nixpkgs` to use the pinned flake registry entry.
-{ pkgs ? import <nixpkgs> { } }:
+{
+  pkgs ? import <nixpkgs> { },
+}:
 
 let
   ui = import ./assistant-ui/dependencies.nix { inherit pkgs; };
 
   # Qt first (PySide6, qasync), then what the tests, linters and the FastAPI
   # adapter import at runtime.
-  pythonPackages = ps:
+  pythonPackages =
+    ps:
     ui.python ps
     ++ (with ps; [
       fastapi
@@ -54,4 +57,3 @@ pkgs.mkShell {
     echo "Launch the client with: python -m assistant.adapters.qt.app"
   '';
 }
-
