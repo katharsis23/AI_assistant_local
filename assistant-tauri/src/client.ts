@@ -1,0 +1,46 @@
+// Transport-independent client contract (ADR-026).
+// DTOs mirror the Pydantic models in src/assistant/models.py one-to-one so the
+// TS, Rust and Python sides agree on field names; no view imports backend code.
+export type Role = 'system' | 'user' | 'assistant' | 'tool';
+export interface ToolCall { id: string; name: string; arguments: Record<string, unknown> }
+export interface Message { role: Role; content: string; tool_calls: ToolCall[]; tool_call_id: string | null }
+export interface Persona { id: string; name: string; description: string; personality: string; system_prompt: string; default_expression: string; expressions: Record<string, string> }
+export interface Chat { id: string; persona_id: string; created_at: string }
+export interface StoredMessage { id: string; chat_id: string; message: Message; created_at: string }
+export interface ExpressionEvent { expression_id: string; image_ref: string | null; fallback_used: boolean }
+export interface ToolEvent { tool_name: string; ok: boolean; summary: string }
+export interface ChatResult { chat_id: string; message: StoredMessage; expression: ExpressionEvent | null; tool_events: ToolEvent[]; warnings: string[] }
+export interface MemoryEntry { id: string; persona_id: string | null; text: string; created_at: string }
+export interface HealthReport { llm_ok: boolean; database_ok: boolean; retriever_ok: boolean; details: Record<string, string> }
+export interface ChatRequest { chat_id?: string | null; persona_id: string; text: string }
+
+// Stable error codes travel in the shared {code, message} envelope; a failed
+// invoke rejects with the same shape, which this error surfaces unchanged.
+export class BackendError extends Error {
+  code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = 'BackendError';
+    this.code = code;
+  }
+}
+
+// The client mirrors the Python ``AssistantClient`` protocol / ``Assistant``
+// facade; realisations (Tauri, mock) implement it and views depend on it only.
+export interface AssistantClient {
+  health(): Promise<HealthReport>;
+  listChats(): Promise<Chat[]>;
+  createChat(personaId: string): Promise<Chat>;
+  deleteChat(id: string): Promise<void>;
+  history(id: string, limit?: number): Promise<StoredMessage[]>;
+  send(id: string, personaId: string, text: string): Promise<ChatResult>;
+  listPersonas(): Promise<Persona[]>;
+  getPersona(id: string): Promise<Persona>;
+  savePersona(p: Persona): Promise<Persona>;
+  deletePersona(id: string): Promise<void>;
+  listMemories(personaId?: string): Promise<MemoryEntry[]>;
+  remember(text: string, personaId?: string): Promise<MemoryEntry>;
+  deleteMemory(id: string): Promise<void>;
+}
+
+export const blankPersona = (): Persona => ({ id: crypto.randomUUID(), name: '', description: '', personality: '', system_prompt: '', default_expression: 'neutral', expressions: {} });
