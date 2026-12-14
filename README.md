@@ -81,22 +81,24 @@ Any other socket-aware client works too, for example `httpx.AsyncClient(transpor
 
 ### Memory and retrieval
 
-> **Status (2026-12-13):** `src/assistant/memory/rag_adapter.py` is still a
-> skeleton: every method raises `NotImplementedError`, and
-> `documentation-helper` is not declared in `pyproject.toml`. The text below
-> describes the intended adapter, not the current tree. Measured against the
-> current tree: `GET /health` reports `retriever_ok: false` with the pending
-> message in `details`, and `/chat`, `POST /memories` and `DELETE /chats/{id}`
-> return a `500 internal_error` envelope naming `RagRetriever.<method>`. This is
-> recorded in TODO.md ("Known defect"); the logging below is what makes it
-> visible instead of a bare 500.
+> **Status (2026-12-13):** `src/assistant/memory/rag_adapter.py` is implemented:
+> it imports `documentation-helper` lazily, builds the library's `RagRetriever`
+> from `rag.provider_config` and maps results to `RetrievedChunk`. The library
+> still has to be installed — it is not declared in `pyproject.toml` yet (see
+> [RAG_EDIT_PLAN.md](docs/architecture/RAG_EDIT_PLAN.md#distribution)) — so use
+> the wheel or `PYTHONPATH=../AI_documentation_helper/src` in development.
+> `GET /health` reports `retriever_ok: true` even when the backend is
+> unconfigured, because the `top_k=0` probe returns before the library is
+> touched; a broken backend surfaces on the first real recall as
+> `config_error`/`memory_index_error`.
 
 Memory is retrieval-only: `RagRetriever` imports the
 `documentation-helper` package in-process and never calls its answer pipeline.
-The package is declared in `pyproject.toml` as a PEP 508 git dependency, so
-`poetry install` installs it — re-run `poetry lock` after a library change.
-For local development without installing, `PYTHONPATH=../AI_documentation_helper/src`
-still works. Configure the backend in `config.json`:
+`documentation-helper` is not declared in `pyproject.toml` yet: install it from
+its repository (a PEP 508 git reference, as described in
+[RAG_EDIT_PLAN.md](docs/architecture/RAG_EDIT_PLAN.md#distribution)) or run with
+`PYTHONPATH=../AI_documentation_helper/src` in development. Configure the
+backend in `config.json`:
 
 ```json
 "rag": {
@@ -118,21 +120,17 @@ still works. Configure the backend in `config.json`:
 cannot produce embeddings. Without an importable library or a valid
 `provider_config`:
 
-- Once the adapter is implemented, `POST /memories` answers
-  `500 memory_index_error` (or `config_error`) and nothing is persisted; the
-  current skeleton surfaces the same operation as `500 internal_error` with the
-  "is pending" message.
+- `POST /memories` answers `500 memory_index_error` (or `config_error`) and
+  nothing is persisted when the library or `provider_config` is broken.
 - A chat turn fails at recall with `config_error`/`memory_index_error` before
   generation when the library or `provider_config` is broken; an indexing
   failure after a successful answer still yields `200` with a `warnings` entry
   (EC-11).
 - `GET /memories` keeps listing the facts stored in the assistant database.
-- With the adapter implemented, `health()` cannot detect a broken retriever: its
-  `top_k=0` probe returns `[]` before the library is touched, so `retriever_ok`
-  stays `true` even when the library or `provider_config` is broken — the
-  failure surfaces on the first real recall as
-  `memory_index_error`/`config_error`. The current skeleton raises before that,
-  so `retriever_ok` is `false`.
+- `health()` cannot detect a broken retriever: its `top_k=0` probe returns `[]`
+  before the library is touched, so `retriever_ok` stays `true` even when the
+  library or `provider_config` is broken — the failure surfaces on the first
+  real recall as `memory_index_error`/`config_error`.
 
 Recall is filtered by `kind`, `persona_id`, `chat_id` and `message_id`. A global
 fact uses the `__global__` sentinel tag (the store drops `None` values) and is

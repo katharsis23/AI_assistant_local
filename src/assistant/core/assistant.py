@@ -178,4 +178,5 @@ class Assistant:
 
     async def close(self) -> None:
         await self._llm.aclose()
+        await self._retriever.aclose()
         await self._database.aclose()

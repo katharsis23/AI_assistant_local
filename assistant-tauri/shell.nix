@@ -18,6 +18,17 @@ pkgs.mkShell {
       pkgs.lib.makeLibraryPath (deps.runtime ++ [ pkgs.xz.out ])
     }:''${LD_LIBRARY_PATH:-}"
 
+    # GTK's native file chooser (tauri-plugin-dialog) resolves its GSettings
+    # schemas from XDG_DATA_DIRS. NixOS does not install these system-wide, so
+    # without this the dialog aborts with:
+    #   GLib-GIO-ERROR: Settings schema 'org.gtk.Settings.FileChooser' is not installed
+    export XDG_DATA_DIRS="${
+      pkgs.lib.makeSearchPath "share" [
+        pkgs.gtk3
+        pkgs.gsettings-desktop-schemas
+      ]
+    }:''${XDG_DATA_DIRS:-/run/current-system/sw/share}"
+
     export WEBKIT_DISABLE_DMABUF_RENDERER=1
     # export WEBKIT_DISABLE_COMPOSITING_MODE=1
 

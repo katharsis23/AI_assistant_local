@@ -162,6 +162,9 @@ class InMemoryRetriever:
         for doc_id in doomed:
             del self.docs[doc_id]
 
+    async def aclose(self) -> None:
+        return None
+
 
 class EchoArgs(BaseModel):
     text: str
