@@ -24,6 +24,16 @@ Illustrative configuration groups (not a finalized schema):
 
 There is no port, host or TLS setting for the normal path: the API is reachable by a local process through the socket file only, and anything else is the `tcp_debug` exception.
 
+`rag` keys (validated by the retriever adapter, not by a shared vendor model):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `retriever` | `"rag"` | Member of `RetrieverName`; `rag` is the only registered implementation (`RETRIEVER_REGISTRY`, ADR-019) and an unknown name fails startup with `ConfigError`. |
+| `top_k` | `5` | Chunks requested per recall. `0` is the `health()` probe and is answered locally without an embedding call, so a health check never depends on the embedding server. |
+| `provider_config` | — | Handed to `RagRetriever`: `db_provider` (`"sqlite"`), `db_path` (index file, **separate** from `database.path`), `uploads_dir`, `embedding_provider`, `embedding_model` (required), `embedding_url`, `embedding_api_key`, `embedding_dim`. The adapter validates this subset into `RagBackendSettings` when the library stack is first built (first recall or index, not at startup) and raises `ConfigError` instead of crashing with a raw `ValidationError`. |
+
+The index file is deliberately independent of `database.path`: rebuilding embeddings must never touch chat history or persona data (ADR-025). `top_k` also sets the filter over-fetch — the library caps the KNN window at `MAX_KNN_K = 4096` and falls back to an exact filtered scan, so a large or selective request cannot crash retrieval (EC-15).
+
 The vendor endpoint is provider data, not shared configuration: `llm.url` was removed and Ollama's `url` now lives in `llm.provider_config`, next to `timeout_seconds` and `tool_calling`. That way a second adapter adds no field to `LLMSettings` and the shared schema stays free of vendor names (ADR-022).
 
-LLM, DB and RAG ship in the default configuration. Whether explicitly disabling RAG is supported remains open. Keep secrets out of committed files and logs; document configuration precedence once file format is selected. Invalid provider names or settings must fail clearly.
+LLM, DB and RAG ship in the default configuration. Disabling RAG explicitly is not supported: `RetrieverName` has a single member, and a failing retriever degrades a chat turn to a warning instead of removing memory from the pipeline (ADR-025). Keep secrets out of committed files and logs; document configuration precedence once file format is selected. Invalid provider names or settings must fail clearly.

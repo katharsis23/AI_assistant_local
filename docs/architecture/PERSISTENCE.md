@@ -31,4 +31,14 @@ Guarantees the provider keeps:
 - **Corruption.** A malformed JSON column, an unknown role or an unparsable timestamp raises `StorageError`; no driver exception (`sqlite3.Error`) escapes the persistence boundary.
 - **Timestamps** are stored as UTC ISO 8601 so lexical order equals chronological order, and are returned with `tzinfo` set.
 
-Still open: the RAG index tables, whether the vector index shares this file, and reindexing rules after a memory edit.
+## Vector index (separate database)
+
+The RAG index does **not** share the assistant database file. `RagRetriever` builds the library store from `rag.provider_config` (`db_path`, default `data/rag_store.db`, plus `uploads_dir` and the embedding provider/model), so the relational schema and the `vec0` virtual table keep independent lifetimes, migrations and rebuilds (ADR-025). No assistant module issues SQL against the library's tables; `memory/rag_adapter.py` is the only boundary.
+
+Indexing rules:
+
+- Every explicit fact and every completed turn is one document keyed by `doc_id` (`fact-<hex>`, `turn:<user_message_id>:<assistant_message_id>`); `index_text` replaces an existing document, so re-indexing an edited text cannot leave a stale chunk behind (EC-11).
+- A fact is embedded and indexed **before** its `memory_entries` row is written, so a failed embed leaves nothing stored and `POST /memories` answers `memory_index_error` (README). A turn is different: the history is persisted first, so a failed index becomes a `warnings` entry on an otherwise successful turn.
+- `DELETE /memories/{id}` removes the database row and then the indexed document. `MemoryService.purge_chat()` (`delete_where({"chat_id": ...})`) does the same for a whole chat; it is implemented and tested but `Assistant.delete_chat` does not call it yet, so turn embeddings of a deleted chat stay in the index until that wiring is added.
+- `memory_entries` remains the source of truth for explicit facts: `GET /memories` reads the assistant database, not the index, so a lost or rebuilt index never hides a stored fact.
+- Losing the index file degrades recall only; it never touches user history, and the turn still succeeds with a warning (EC-03, EC-11).

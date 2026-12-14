@@ -29,6 +29,6 @@ This diagram mixes runtime calls and component creation; it is not an import-dep
 - Model/prompt evaluation and Linux/NixOS verification.
 
 ## Non-goals
-Streaming, Faster Whisper, centralized permissions, sandboxing, hot reload, distributed execution, independent package per provider, Windows/macOS testing, complex autonomous agents and separate persona roles. Existing RAG may remain a separate reusable library.
+Streaming, Faster Whisper, centralized permissions, sandboxing, hot reload, distributed execution, independent package per provider, Windows/macOS testing, complex autonomous agents and separate persona roles. The existing RAG project is reused as a separate retrieval-only library, installed as a pinned dependency (ADR-025).
 
 See [index](../ARCHITECTURE.md) for task-specific details.
