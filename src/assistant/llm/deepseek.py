@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+from time import perf_counter
 from typing import Any
 from uuid import uuid4
 
@@ -38,6 +39,7 @@ from assistant.llm.protocol import (
     LLMRequest,
     LLMResponse,
 )
+from assistant.logging import get_logger, preview
 from assistant.models import (
     GenerationOptions,
     Message,
@@ -46,6 +48,8 @@ from assistant.models import (
     ToolSpec,
     Usage,
 )
+
+logger = get_logger("llm")
 
 
 class DeepseekConfig(BaseModel):
@@ -99,8 +103,41 @@ class DeepseekLLMProvider(LLMProvider):
 
     async def generate(self, request: LLMRequest) -> LLMResponse:
         """Send one non-streaming chat completion and normalise the reply."""
-        data = await self._post(_payload(self._settings.llm.model, request))
-        return _response(data)
+        model = self._settings.llm.model
+        started = perf_counter()
+        logger.info(
+            "request provider=deepseek model=%s messages=%d tools=%d",
+            model,
+            len(request.messages),
+            len(request.tools),
+        )
+        last_user = next(
+            (
+                message.content
+                for message in reversed(request.messages)
+                if message.role is Role.user
+            ),
+            "",
+        )
+        logger.debug("prompt tail provider=deepseek: %s", preview(last_user))
+        try:
+            data = await self._post(_payload(model, request))
+            response = _response(data)
+        except Exception:
+            logger.exception("request failed provider=deepseek model=%s", model)
+            raise
+        elapsed = (perf_counter() - started) * 1000
+        logger.info(
+            "response provider=deepseek model=%s finish=%s chars=%d tool_calls=%d "
+            "duration_ms=%.0f",
+            model,
+            response.finish_reason,
+            len(response.message.content),
+            len(response.message.tool_calls),
+            elapsed,
+        )
+        logger.debug("reply provider=deepseek: %s", preview(response.message.content))
+        return response
 
     async def aclose(self) -> None:
         """Release pooled connections (idempotent)."""
@@ -121,6 +158,8 @@ class DeepseekLLMProvider(LLMProvider):
             ) from exc
         except httpx.HTTPStatusError as exc:
             # Never echo headers: they carry the API key.
+            logger.warning("HTTP %d from DeepSeek", exc.response.status_code)
+            logger.debug("error body from DeepSeek: %s", preview(exc.response.text))
             raise ProviderError(
                 f"DeepSeek returned HTTP {exc.response.status_code}."
             ) from exc

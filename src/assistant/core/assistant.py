@@ -11,6 +11,8 @@ from collections.abc import Sequence
 from assistant.config.settings import Settings
 from assistant.core.context import (
     ContextBuilder,
+    DialogueMemorySource,
+    FactsSource,
     HistorySource,
     PersonaSource,
     TokenEstimator,
@@ -59,7 +61,12 @@ class Assistant:
         self._tool_executor = ToolExecutor(self._tool_registry)
         self._expression = ExpressionResolver()
         self._context = ContextBuilder(
-            sources=[PersonaSource(), HistorySource()],
+            sources=[
+                PersonaSource(),
+                FactsSource(self._memory),
+                HistorySource(),
+                DialogueMemorySource(self._memory),
+            ],
             estimator=TokenEstimator(),
             budget_tokens=settings.context.context_budget_tokens,
             reserved_output_tokens=settings.context.reserved_output_tokens,
@@ -101,6 +108,7 @@ class Assistant:
 
     async def delete_chat(self, chat_id: str) -> None:
         await self._controller.delete_chat(chat_id)
+        await self._memory.purge_chat(chat_id)
 
     async def list_personas(self) -> list[Persona]:
         return await self._controller.list_personas()
@@ -170,5 +178,6 @@ class Assistant:
 
     async def close(self) -> None:
         await self._llm.aclose()
+        await self._retriever.aclose()
         await self._database.aclose()
         await self._retriever.aclose()

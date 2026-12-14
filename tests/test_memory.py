@@ -19,7 +19,7 @@ import pytest
 from assistant.config.settings import load_settings
 from assistant.errors import ConfigError, InvalidRequest, MemoryIndexError
 from assistant.memory.rag_adapter import RagBackendSettings, RagRetriever
-from assistant.memory.service import MemoryService
+from assistant.memory.service import GLOBAL_PERSONA_SCOPE, MemoryService
 from assistant.models import Message, RetrievedChunk, Role, StoredMessage
 from tests.fakes import InMemoryRetriever
 
@@ -59,6 +59,19 @@ async def test_recall_facts_filters_by_kind_and_persona() -> None:
     results = await _memory(retriever).recall_facts("tea", "p1")
 
     assert [chunk.id for chunk in results] == ["fact-1"]
+
+
+async def test_recall_facts_merges_scoped_and_global_without_leaking() -> None:
+    retriever = InMemoryRetriever()
+    service = _memory(retriever)
+    scoped = await service.remember_fact("likes tea", "p1")
+    shared = await service.remember_fact("likes tea")
+    other = await service.remember_fact("likes tea", "p2")
+
+    results = await service.recall_facts("tea", "p1")
+
+    assert [chunk.id for chunk in results] == [scoped.id, shared.id]
+    assert other.id not in {chunk.id for chunk in results}
 
 
 async def test_recall_dialogue_filters_by_kind_and_persona() -> None:
@@ -102,9 +115,11 @@ async def test_remember_fact_is_global_when_no_persona_is_given() -> None:
 
     text, metadata = retriever.docs[entry.id]
     assert text == "I like green tea"
-    # ``None`` is the global scope; the real library drops the key entirely.
+    # A ``None`` persona is indexed under the sentinel scope because the real
+    # library drops ``None`` tags; the stored entry still reports ``None``.
     assert metadata["kind"] == "fact"
-    assert metadata["persona_id"] is None
+    assert metadata["persona_id"] == GLOBAL_PERSONA_SCOPE
+    assert entry.persona_id is None
 
 
 async def test_remember_fact_is_persona_scoped() -> None:

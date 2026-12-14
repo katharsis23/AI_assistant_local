@@ -35,5 +35,5 @@ class Retriever(Protocol):
     async def delete_where(self, filters: Mapping[str, Any]) -> None: ...
 
     async def aclose(self) -> None:
-        """Release any backend resources held by the retriever."""
+        """Release any resources held by the retriever (no-op by default)."""
         ...

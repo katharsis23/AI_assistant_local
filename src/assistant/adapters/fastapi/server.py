@@ -19,7 +19,6 @@ instead of killing the process, so the socket file is removed on the way out.
 from __future__ import annotations
 
 import ipaddress
-import logging
 import os
 import signal
 import socket
@@ -42,8 +41,9 @@ from assistant.config.settings import (
     load_settings,
 )
 from assistant.errors import ConfigError, TransportError
+from assistant.logging import configure_logging, get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger("server")
 
 _RUNTIME_SUBDIR = "assistant"
 _SOCKET_NAME = "api.sock"
@@ -134,7 +134,11 @@ class ApiServer:
         self._socket = sock
         self._socket_path = path
         self._socket_identity = identity
-        self._server = uvicorn.Server(uvicorn.Config(app, log_level="info"))
+        # The request middleware logs one structured line per exchange; uvicorn's
+        # access log would only duplicate it without the timing and request id.
+        self._server = uvicorn.Server(
+            uvicorn.Config(app, log_level="info", access_log=False)
+        )
         logger.info(
             "Serving the assistant API on the Unix socket %s (mode %04o).",
             path,
@@ -186,10 +190,12 @@ def serve(
     assistant_factory: AssistantFactory | None = None,
 ) -> None:
     """Run the adapter: Unix socket by default, loopback TCP only on request."""
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s:     %(message)s")
+    configure_logging()
+    logger.info("assistant API runner starting")
     with ApiServer(settings, assistant_factory=assistant_factory) as server:
         with _graceful_signals(server):
             server.run()
+    logger.info("assistant API runner stopped")
 
 
 @contextmanager
@@ -234,7 +240,9 @@ def _tcp_server(app: FastAPI, tcp: TcpDebugSettings) -> uvicorn.Server:
         tcp.port,
     )
     return uvicorn.Server(
-        uvicorn.Config(app, host=tcp.host, port=tcp.port, log_level="info")
+        uvicorn.Config(
+            app, host=tcp.host, port=tcp.port, log_level="info", access_log=False
+        )
     )
 
 

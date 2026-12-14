@@ -1,16 +1,11 @@
-"""Thin adapter over the RAG library (retrieval only).
+"""In-process adapter over the RAG library's retrieval-only facade.
 
-The library is imported in-process and never called over HTTP. Its
-``SearchResult`` objects are mapped to :class:`RetrievedChunk` here. The
-retrieval and indexing entry points are ``async`` in the library (they embed
-text) and are therefore awaited directly rather than pushed to a thread
-(``CLASS_DIAGRAM.md`` §8; ``docs/architecture/RAG_EDIT_PLAN.md``).
-
-The import is lazy and the package is optional at runtime: building the facade
-must not require the library, and a health probe (``top_k=0``) never touches
-it. A missing or misconfigured library surfaces as :class:`ConfigError` on the
-first real recall, and indexing failures surface as :class:`MemoryIndexError`
-so the chat turn keeps its persisted history (EC-11).
+The assistant never embeds text or talks to a vector service itself: this
+class imports ``documentation_helper`` lazily, builds its ``RagRetriever`` from
+``rag.provider_config`` and maps the library's ``SearchResult`` objects to
+:class:`~assistant.models.RetrievedChunk`. Importing on first use keeps the
+optional dependency optional, so every non-memory feature still runs on a host
+without it (``docs/architecture/RAG_EDIT_PLAN.md`` edit 7).
 """
 
 from __future__ import annotations
@@ -18,105 +13,57 @@ from __future__ import annotations
 import importlib
 from collections.abc import Mapping, Sequence
 from importlib import metadata
-from types import SimpleNamespace
 from typing import Any
 
-from pydantic import BaseModel, SecretStr, ValidationError
+from pydantic import BaseModel, ConfigDict
 
 from assistant.config.settings import Settings
 from assistant.errors import ConfigError, InvalidRequest, MemoryIndexError
+from assistant.logging import get_logger
 from assistant.memory.protocol import Retriever
 from assistant.models import RetrievedChunk
 
-_LIBRARY_HINT = (
-    "The RAG library 'documentation-helper>=0.2.0' is not importable. Run "
-    "`poetry install`, or add the library's 'src' directory to PYTHONPATH "
-    "(docs/architecture/RAG_EDIT_PLAN.md)."
-)
+logger = get_logger("retriever")
 
-# Defaults of the library's own config, kept explicit so the assistant does not
-# depend on the library's import-time global configuration.
-_DEFAULT_EMBEDDING_URLS = {
-    "ollama": "http://localhost:11434",
-    "deepseek": "https://api.deepseek.com",
-}
+#: Distribution name the adapter imports and checks at runtime.
+DISTRIBUTION = "documentation-helper"
+#: First release that ships the retrieval-only facade used here.
+MINIMUM_VERSION = "0.2.0"
 
 
 class RagBackendSettings(BaseModel):
-    """Validated subset of ``rag.provider_config`` understood by the library.
+    """Validated ``rag.provider_config`` for the in-process RAG library.
 
-    ``embedding_model`` is required: generation and embedding models are
-    independent, and a chat model cannot produce embeddings (``MEMORY.md``).
+    Kept separate from :class:`~assistant.config.settings.RagSettings` so the
+    assistant stays provider-agnostic: only this adapter knows the library's
+    knobs, and a typo fails loudly at the first memory operation instead of
+    being silently ignored.
     """
 
+    model_config = ConfigDict(extra="forbid")
+
+    embedding_model: str
+    embedding_provider: str = "ollama"
+    embedding_dim: int = 1024
     db_provider: str = "sqlite"
     db_path: str = "data/rag_store.db"
     uploads_dir: str = "data/rag_uploads"
-    embedding_provider: str = "ollama"
-    embedding_model: str
-    embedding_url: str | None = None
-    embedding_dim: int = 1024
-    embedding_api_key: SecretStr | None = None
+    embedding_url: str = "http://localhost:11434"
+    embed_batch_size: int | None = None
 
 
 class RagRetriever(Retriever):
-    """Adapter between the assistant and the RAG library."""
+    """Adapter between the assistant and ``documentation_helper``."""
 
     def __init__(self, settings: Settings, *, retriever: Any | None = None) -> None:
         self._settings = settings
-        # ``retriever`` is an injection seam for tests; production builds the
-        # library stack once, on first use.
-        self._retriever = retriever
+        self._library = retriever
+        # An injected library belongs to the caller (tests, composition roots);
+        # only a library this adapter built may be closed here.
         self._owns_library = retriever is None
 
     # =========================================================================
-    # Lazy library wiring
-    # =========================================================================
-    def _library(self) -> Any:
-        """Returns the library retriever, building it on first use."""
-        if self._retriever is None:
-            self._retriever = self._build_library()
-        return self._retriever
-
-    def _build_library(self) -> Any:
-        """Builds the library's embedding provider, store and façade."""
-        modules = _import_library()
-        config = _backend_settings(self._settings)
-
-        storage = modules.storage.StorageManager(
-            db_provider=config.db_provider,
-            db_path=config.db_path,
-            uploads_dir=config.uploads_dir,
-            embedding_dim=config.embedding_dim,
-        )
-        try:
-            backend = modules.factory.get_llm_provider(
-                provider_name=config.embedding_provider,
-                url=config.embedding_url
-                or _DEFAULT_EMBEDDING_URLS.get(config.embedding_provider, ""),
-                model=config.embedding_model,
-                api_key=config.embedding_api_key,
-            )
-        except ValueError as exc:
-            raise ConfigError(str(exc)) from exc
-
-        if not hasattr(backend, "post_embedding"):
-            raise ConfigError(
-                f"Embedding provider {config.embedding_provider!r} does not "
-                "support embeddings (missing `post_embedding`)."
-            )
-
-        embedding = modules.embedding.LocalEmbeddingProvider(
-            model_name=config.embedding_model,
-            backend=backend,
-        )
-        return modules.retrieval.RagRetriever(
-            embedding_provider=embedding,
-            vector_store=storage,
-        )
-
-    # =========================================================================
-    # Retriever contract
+    # Retriever protocol
     # =========================================================================
     async def retrieve(
         self,
@@ -124,24 +71,22 @@ class RagRetriever(Retriever):
         top_k: int = 5,
         filters: Mapping[str, Any] | None = None,
     ) -> list[RetrievedChunk]:
-        """Returns ranked chunks; the library never generates an answer."""
+        # A health probe (``top_k <= 0``) must work even when the library or the
+        # embedding server is unavailable, so answer it before building anything.
         if top_k <= 0:
-            # Health probes use ``top_k=0``: answer locally instead of calling
-            # the embedding server, which may be down (EC-02/EC-03).
             return []
 
-        library = self._library()
+        library = self._ensure_library()
         try:
             results = await library.retrieve(
                 query,
                 top_k=top_k,
-                filters=dict(filters) if filters else None,
+                filters=dict(filters) if filters is not None else None,
             )
         except ValueError as exc:
-            # e.g. an unknown or malformed metadata filter.
+            # The library rejects unknown filter keys; that is a caller error.
             raise InvalidRequest(f"Invalid retrieval filter: {exc}") from exc
-
-        return [self._to_retrieved_chunk(result) for result in results]
+        return [self._to_chunk(result) for result in results]
 
     async def index_text(
         self,
@@ -149,116 +94,144 @@ class RagRetriever(Retriever):
         text: str,
         metadata: Mapping[str, Any] | None = None,
     ) -> None:
-        """Embeds and stores one memory document (replacing older content)."""
-        library = self._library()
+        library = self._ensure_library()
         try:
             await library.index_text(
                 doc_id,
                 text,
-                dict(metadata) if metadata else None,
+                dict(metadata) if metadata is not None else None,
             )
-        except Exception as exc:  # embedding/storage failure is data (EC-11)
-            raise MemoryIndexError(
-                f"Could not index memory {doc_id!r}: {type(exc).__name__}: {exc}"
-            ) from exc
+        except Exception as exc:
+            raise MemoryIndexError(f"Failed to index memory {doc_id!r}: {exc}") from exc
 
     async def delete(self, doc_ids: Sequence[str]) -> None:
-        """Deletes whole memory documents (e.g. one explicit fact)."""
-        ids = [str(doc_id) for doc_id in doc_ids]
-        if not ids:
-            return
-        library = self._library()
+        library = self._ensure_library()
         try:
-            await library.delete(ids)
+            await library.delete(list(doc_ids))
         except Exception as exc:
-            raise MemoryIndexError(
-                f"Could not delete memories: {type(exc).__name__}: {exc}"
-            ) from exc
+            raise MemoryIndexError(f"Failed to delete memory: {exc}") from exc
 
     async def delete_where(self, filters: Mapping[str, Any]) -> None:
-        """Deletes every memory document matching ``filters`` (chat purge)."""
-        library = self._library()
+        library = self._ensure_library()
         try:
             await library.delete_where(dict(filters))
         except ValueError as exc:
             raise InvalidRequest(f"Invalid memory filter: {exc}") from exc
         except Exception as exc:
-            raise MemoryIndexError(
-                f"Could not purge memories: {type(exc).__name__}: {exc}"
-            ) from exc
+            raise MemoryIndexError(f"Failed to delete memory: {exc}") from exc
 
     async def aclose(self) -> None:
-        """Closes the library store this adapter owns, if it was opened."""
-        if self._retriever is None or not self._owns_library:
+        """Release the library, but only when this adapter built it."""
+        library, self._library = self._library, None
+        if not self._owns_library or library is None:
             return
-        close = getattr(self._retriever, "close", None)
+        close = getattr(library, "close", None)
         if callable(close):
             close()
-        self._retriever = None
 
     # =========================================================================
-    # Mapping
+    # Library construction
     # =========================================================================
+    def _ensure_library(self) -> Any:
+        if self._library is None:
+            self._library = self._build()
+        return self._library
+
+    def _build(self) -> Any:
+        retrieval, storage, embedding, ollama = self._import_library()
+        backend = self._backend_settings()
+
+        if backend.embedding_provider != "ollama":
+            raise ConfigError(
+                f"Unsupported rag embedding provider {backend.embedding_provider!r}; "
+                "only 'ollama' is supported."
+            )
+
+        store = storage.StorageManager(
+            db_provider=backend.db_provider,
+            db_path=backend.db_path,
+            uploads_dir=backend.uploads_dir,
+            embedding_dim=backend.embedding_dim,
+        )
+        embeddings = embedding.LocalEmbeddingProvider(
+            model_name=backend.embedding_model,
+            backend=ollama.OllamaProvider(
+                url=backend.embedding_url,
+                model=backend.embedding_model,
+                embed_batch_size=backend.embed_batch_size,
+            ),
+        )
+        self._owns_library = True
+        logger.info(
+            "rag retriever ready model=%s dim=%d store=%s",
+            backend.embedding_model,
+            backend.embedding_dim,
+            backend.db_path,
+        )
+        return retrieval.RagRetriever(
+            embedding_provider=embeddings,
+            vector_store=store,
+        )
+
+    def _backend_settings(self) -> RagBackendSettings:
+        try:
+            return RagBackendSettings.model_validate(
+                dict(self._settings.rag.provider_config)
+            )
+        except ValueError as exc:
+            raise ConfigError(
+                f"Invalid rag.provider_config: {exc}. Set at least "
+                "'embedding_model' (for example 'bge-m3')."
+            ) from exc
+
     @staticmethod
-    def _to_retrieved_chunk(result: Any) -> RetrievedChunk:
-        """Maps one library ``SearchResult`` to the assistant's DTO."""
-        chunk = result.chunk
-        metadata = dict(chunk.tags)
-        if chunk.doc_id is not None:
-            metadata.setdefault("doc_id", chunk.doc_id)
-        return RetrievedChunk(
-            id=chunk.doc_id or str(chunk.chunk_id),
-            text=chunk.text,
-            score=float(result.score),
-            metadata=metadata,
-        )
-
-
-def _import_library() -> SimpleNamespace:
-    """Imports the optional RAG package, with an actionable error if missing."""
-    try:
-        return SimpleNamespace(
-            retrieval=importlib.import_module("documentation_helper.retrieval"),
-            storage=importlib.import_module(
+    def _import_library() -> tuple[Any, Any, Any, Any]:
+        """Import the library lazily and explain a missing or old install."""
+        try:
+            retrieval = importlib.import_module("documentation_helper.retrieval")
+            storage = importlib.import_module(
                 "documentation_helper.storage.storage_manager"
-            ),
-            embedding=importlib.import_module(
+            )
+            embedding = importlib.import_module(
                 "documentation_helper.embedding_provider"
-            ),
-            factory=importlib.import_module("documentation_helper.llm.llm_factory"),
+            )
+            ollama = importlib.import_module("documentation_helper.llm.ollama_provider")
+        except ImportError as exc:
+            installed = _installed_version()
+            if installed is None:
+                raise ConfigError(
+                    f"{DISTRIBUTION} is not installed; install "
+                    f"{DISTRIBUTION}>={MINIMUM_VERSION} to enable memory."
+                ) from exc
+            raise ConfigError(
+                f"{DISTRIBUTION} {installed} is installed but does not expose "
+                f"the retrieval API; upgrade to >={MINIMUM_VERSION}."
+            ) from exc
+        return retrieval, storage, embedding, ollama
+
+    @staticmethod
+    def _to_chunk(result: Any) -> RetrievedChunk:
+        """Map a library ``SearchResult`` onto the assistant's chunk model."""
+        chunk = result.chunk
+        doc_id = getattr(chunk, "doc_id", None)
+        chunk_metadata = dict(getattr(chunk, "tags", None) or {})
+        if doc_id:
+            chunk_metadata["doc_id"] = doc_id
+            identity = doc_id
+        else:
+            chunk_id = getattr(chunk, "chunk_id", None)
+            identity = "" if chunk_id is None else str(chunk_id)
+        return RetrievedChunk(
+            id=identity,
+            text=chunk.text,
+            score=result.score,
+            metadata=chunk_metadata,
         )
-    except ImportError as exc:
-        raise ConfigError(_missing_library_message(exc)) from exc
 
 
-def _missing_library_message(exc: ImportError) -> str:
-    """Explains a failed library import, naming the installed version.
-
-    An installed but too old package (no ``documentation_helper.retrieval``) is
-    the common case right after the dependency pin moves forward, so it must not
-    be reported as a missing installation.
-    """
+def _installed_version() -> str | None:
+    """Return the installed distribution version, or ``None`` when absent."""
     try:
-        installed = metadata.version("documentation-helper")
+        return metadata.version(DISTRIBUTION)
     except metadata.PackageNotFoundError:
-        return _LIBRARY_HINT
-
-    missing = exc.name or "documentation_helper"
-    if missing.startswith("documentation_helper"):
-        return (
-            f"documentation-helper {installed} is installed but does not provide "
-            f"{missing!r}; the memory adapter needs >= 0.2.0. Run `poetry lock` "
-            "and `poetry install` to pick up the current `dev` commit."
-        )
-    return (
-        f"documentation-helper {installed} is installed but {missing!r} is "
-        f"missing: {exc}"
-    )
-
-
-def _backend_settings(settings: Settings) -> RagBackendSettings:
-    """Validates ``rag.provider_config`` into the adapter's typed settings."""
-    try:
-        return RagBackendSettings.model_validate(settings.rag.provider_config)
-    except ValidationError as exc:
-        raise ConfigError(f"Invalid rag.provider_config: {exc}") from exc
+        return None

@@ -255,9 +255,9 @@ side as well.
   `pip install documentation-helper`; reproducibility depends on the lock file
   and on GitHub staying reachable.
 
-Assistant-side gaps that are not library limits — recall not yet injected into the
-chat context, global facts not matched by `recall_facts`, and chat purge not wired
-to `delete_chat` — are tracked in [MEMORY.md](MEMORY.md#known-gaps) and `TODO.md`.
+Assistant-side gaps that are not library limits — per-persona embedding purge on
+`delete_persona` and calibrated context budgeting — are tracked in
+[MEMORY.md](MEMORY.md#known-gaps) and `TODO.md`.
 
 ## References
 

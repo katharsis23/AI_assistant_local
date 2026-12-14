@@ -18,6 +18,7 @@ from assistant.config.settings import Settings, load_settings
 from assistant.core.assistant import Assistant
 from assistant.llm.deepseek import DeepseekLLMProvider
 from assistant.llm.ollama import OllamaProvider
+from assistant.logging import get_logger
 from assistant.memory.rag_adapter import RagRetriever
 from assistant.persistence.sqlite import SQLiteProvider
 from assistant.registry import (
@@ -36,6 +37,8 @@ from assistant.registry import (
 from assistant.tools.loader import build_tools
 from assistant.tools.markdown_writer import MarkdownWriterTool
 from assistant.tools.remember import RememberFactTool
+
+logger = get_logger("core")
 
 LLM_REGISTRY: dict[LLMProviderName, LLMFactory] = {
     LLMProviderName.ollama: OllamaProvider,
@@ -66,6 +69,13 @@ async def build_assistant(settings: Settings | None = None) -> Assistant:
     connection or HTTP client leaks.
     """
     settings = settings or load_settings()
+    logger.info(
+        "composing the assistant llm=%s model=%s database=%s retriever=%s",
+        settings.llm.provider,
+        settings.llm.model,
+        settings.database.provider,
+        settings.rag.retriever,
+    )
     assistant = Assistant(
         settings=settings,
         llm=create_llm(settings.llm.provider, LLM_REGISTRY, settings),

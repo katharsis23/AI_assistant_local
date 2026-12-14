@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import logging
+
+import pytest
 from fastapi.testclient import TestClient
 
 from assistant.adapters.fastapi.app import create_app
@@ -60,6 +63,30 @@ def test_the_facade_is_published_by_the_lifespan() -> None:
 
     assert personas.status_code == 200
     assert len(personas.json()) == 1
+
+
+def test_unexpected_errors_are_logged_and_typed(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    app = _create_app()
+
+    async def boom(_request: object) -> None:
+        raise RuntimeError("boom")
+
+    with TestClient(app, raise_server_exceptions=False) as client:  # type: ignore[arg-type]
+        app.state.assistant.chat = boom  # type: ignore[method-assign]
+        with caplog.at_level(logging.ERROR, logger="assistant.server"):
+            response = client.post(
+                "/chat", json={"persona_id": "default", "text": "hello"}
+            )
+
+    assert response.status_code == 500
+    body = response.json()
+    assert body["code"] == "internal_error"
+    assert "RuntimeError: boom" in body["message"]
+    assert response.headers["X-Request-ID"] in body["message"]
+    assert "POST /chat failed" in caplog.text
+    assert "RuntimeError: boom" in caplog.text
 
 
 def test_a_request_before_startup_is_a_typed_error() -> None:
