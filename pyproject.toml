@@ -11,6 +11,10 @@ dependencies = [
     "httpx>=0.27,<1.0",
     "fastapi>=0.115,<1.0",
     "uvicorn>=0.30,<1.0",
+    # In-process RAG memory backend (retrieval only). Ships the `documentation_helper`
+    # package; MemoryService never calls its answer pipeline. Pinned to the
+    # integration branch until the library publishes its first `vX.Y.Z` tag.
+    "documentation-helper @ git+ssh://git@github.com/katharsis23/AI-documentation-helper.git@feature/retrieval-only-library ",
 ]
 
 [tool.poetry]

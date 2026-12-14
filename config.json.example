@@ -21,7 +21,15 @@
   "rag": {
     "retriever": "rag",
     "top_k": 5,
-    "provider_config": {}
+    "provider_config": {
+      "db_provider": "sqlite",
+      "db_path": "data/rag_store.db",
+      "uploads_dir": "data/rag_uploads",
+      "embedding_provider": "ollama",
+      "embedding_model": "bge-m3",
+      "embedding_url": "http://localhost:11434",
+      "embedding_dim": 1024
+    }
   },
   "context": {
     "history_limit": 20,
@@ -29,7 +37,7 @@
     "reserved_output_tokens": 1024
   },
   "tools": {
-    "enabled": [],
+    "enabled": ["remember_fact"],
     "modules": [],
     "max_iterations": 4,
     "markdown_output_dir": "data/notes"

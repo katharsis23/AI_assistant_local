@@ -20,5 +20,8 @@ Global cases to consider when relevant. This is a planning checklist, not a clai
 | EC-14 | Context | RAG does not share memories between personas |
 | EC-15 | Memory | A selective filter, a capped KNN window or a missing/outdated retrieval library must never crash a turn or silently return fewer results: over-fetch is capped at the extension limit and falls back to an exact filtered scan, empty results are valid, and an unimportable library is a typed, actionable error naming the installed version |
 | EC-16 | Context | Clarification of *EC-14*: facts stored without a persona are global and may be recalled by every persona; persona-scoped facts never cross persona boundaries. |
+| EC-17 | Memory | We need to think how to deal with contradicted information in memory. Maybe A/B responses for user to choose teh correct one. But it is not scalable though... |
 
 Third-party tools are trusted code; input validation is not a sandbox. Add regression tests for confirmed bugs and update this index only for cross-cutting cases.
+
+
