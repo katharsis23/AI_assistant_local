@@ -28,3 +28,20 @@ For each experiment record ID, hypothesis, dataset/scenarios, configuration, pro
 ## AI-assisted development
 
  A controlled comparison of development workflows is optional, not a required second research project.
+
+
+## Researches
+
+### Proving the daemon is indeed independent on client
+
+The actual matter is to prove that daemon inverses the dependency from client and use an abstraction to isolate the realization of the concrete client. This is made by `ClientAdapter` in `src/assistant/adapters/client.py` and `AssistantClient` protocol. Firstly, the idea was to make the main client in QT/QML and we actually started worked on that in `client/qt` branch. But due to lack of personal experience to this framework and complicated dependencies in NixOs i switched to Tauri in `client/tauri`. 
+
+**Prognose of experiment**: The daemon code will not be affected by changing the client
+
+**Reality**: Reality proves the prognose is correct
+
+**Proof**: Commit history in `client/tauri` branch
+
+### Adding new LLM provider of Deepseek
+
+### Adding new tool (set_expression)
