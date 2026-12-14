@@ -34,7 +34,7 @@ Unchecked items are planned, not implementation claims.
 - [x] §12 step 3 — RAG: retrieval-only changes in the library (`RAG_EDIT_PLAN.md`, branch `feature/retrieval-only-library`) and `memory/rag_adapter.py`; recall, index, delete and `MemoryService.purge_chat` verified with `InMemoryRetriever` and then with the real installed library. The library ships as its own wheel and is declared as a PEP 508 git dependency (`documentation-helper`, pinned to the feature branch until the first tag), so `poetry install` covers it; its metadata-filter cost, the sqlite-vec `k ≤ 4096` fallback and the remaining limitations are recorded in `RAG_EDIT_PLAN.md`. `Assistant.delete_chat` now calls `purge_chat`, so a deleted chat's turn embeddings leave the index (ADR-025).
 - [ ] §12 step 3 — context budget: calibrated token counting and tool schemas counted in the budget.
 - [x] §12 step 3 — inject recall into the chat context: `FactsSource`/`DialogueMemorySource` now read the index through `async` sources, recalled text is wrapped as delimited background data (EC-13), dialogue turns already in history are skipped by `message_id`, and global facts are recalled through a `__global__` sentinel scope (scoped first, no cross-persona leak, EC-14). `Assistant.delete_chat` now calls `MemoryService.purge_chat`.
-- [ ] Persona deletion leaves embeddings behind: `Assistant.delete_persona` cascades in the database but that persona's turn and fact documents stay in the retrieval index, so a recreated persona id could resurface stale text. Purge them with a per-persona `delete_where({"persona_id": ...})` (keep the `__global__` facts); persona filtering only prevents cross-persona leakage.
+- [ ] Persona deletion leaves embeddings behind: `Assistant.delete_persona` cascades in the database but that persona's turn and fact documents stay in the retrieval index, so a recreated persona id could resurface stale text. Purge them with a per-persona `delete_where({"persona_id": ...})` (keep the `__global__` facts); persona filtering only prevents cross-persona leakage. (ADR-028; tracked in the hardening backlog below.)
 - [x] §12 step 4 — persona expressions end to end: a separate `set_expression` tool is advertised only when the persona declares expressions and the provider supports tool calling; the pipeline routes the call, validates the id against the persona and records the selection, and `ExpressionResolver` remains the final authority (unknown → `default_expression`, `fallback_used=True`, never a path, EC-12). Persistence and the mapping format were already in place.
 - [ ] - Using (`NOTES_EDIT_PLAN.md`) edit the existing tool and implement as the library
 - [x] §12 step 5 — unified tool API, `TOOLS` modules, Markdown writer and the bounded tool loop (ADR-020).
@@ -44,7 +44,35 @@ Unchecked items are planned, not implementation claims.
 - [ ] §12 step 6c — facade head-pass (last): freeze `assistant.api`, finalize lifecycle, health and error semantics, verify the whole flow through Python, FastAPI and the UI.
 - [ ] Model/prompt experiments, Linux/NixOS verification and AI usage documentation.
 - [ ] Consider increasing the timeout in UI. The app doesnt respond for amount of generating requests. Though request and flow are doing just fine
-- [ ] Investigate the cause that memories are not working across the chat
+- [x] Investigate the cause that memories are not working across the chat: `remember_fact` was never advertised because `tools.enabled` was empty; `config.json.example` now lists it (`restart` the server so `config.json` takes effect).
+
+## RAG/memory hardening and performance (recorded, planned)
+
+Findings from the RAG/memory audit; **not implemented yet**. Decisions:
+[ADR-028](docs/DECISIONS.md) (two independent stores, orchestration-level
+consistency) and [EC-17](docs/EDGE_CASES.md) (contradicted memories);
+library-side items are detailed in
+[RAG_EDIT_PLAN.md](docs/architecture/RAG_EDIT_PLAN.md).
+
+Correctness (assistant side):
+- [ ] `Assistant.delete_memory`: delete the index chunk before the database row; a failed index delete must not leave a deleted fact that still resurfaces on recall (EC-11, ADR-028).
+- [ ] `Assistant._remember_fact`: write the database row before indexing; an index failure must leave a visible, re-indexable fact rather than an undeletable orphan chunk (ADR-028).
+- [ ] `Assistant.delete_persona`: purge the persona's index documents via `delete_where({"persona_id": ...})` (keeping the `__global__` scope) alongside the database cascade (EC-11/EC-14, ADR-028).
+- [ ] `Assistant.close()`: `self._retriever.aclose()` is called twice; call it once (B4).
+- [ ] Add `rag.score_threshold` and drop recall chunks below it (B5).
+- [ ] EC-17 Level 1: index an ISO 8601 `created_at` with each fact/turn, include date + provenance in the background items and instruct the model to show conflicts and ask (deferred: Level 2 write-time detection/superseding; rejected: Level 3 A/B answers).
+
+Speed (measured on the local path: Ollama embeddings + sqlite-vec):
+- [ ] Embed the query once per turn instead of three times (`recall_facts` scoped + global and `recall_dialogue` each embed the same query) (S2).
+- [ ] Move the blocking SQLite search/index calls off the event loop via `asyncio.to_thread` (needs `check_same_thread=False` + lock in the library store) (S1).
+- [ ] Reuse one `httpx.AsyncClient` in the library's Ollama embedding provider instead of creating one per call (S3).
+- [ ] Choose the selective-filter `k` with one indexed `SELECT COUNT(*)` instead of doubling up to ~12 KNN calls, keeping `search_filtered` as fallback (S4).
+- [ ] Optionally index the finished turn in a background task instead of awaiting it inside `/chat` (S5).
+- [ ] Library store hardening: WAL, `busy_timeout`, `check_same_thread=False`, `PRAGMA user_version` schema guard, single-transaction `StorageManager.add`, and an embedding-model/dimension mismatch guard (T2, T3, B6).
+- [ ] Wrap the assistant's `_migrate` `executescript` in an explicit transaction (T4; currently recoverable because the script is idempotent and `user_version` is set after it).
+
+Documentation/decision:
+- [x] Record ADR-028; update EC-17, MEMORY.md, RAG_EDIT_PLAN.md and this backlog.
 
 ## Deferred
 Streaming, Faster Whisper, centralized permissions, sandboxing, hot reload, distributed execution, advanced agents, Windows/macOS testing. Memory editing is desirable if time permits.

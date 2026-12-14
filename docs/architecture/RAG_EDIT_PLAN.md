@@ -223,6 +223,44 @@ deliberately deferred: estimate the matching count with an indexed `COUNT(*)` to
 pick the first `k` in one shot (instead of up to 12 KNNs), and move the four hot
 keys into `vec0` auxiliary columns so filtering happens inside the scan.
 
+## Follow-up backlog (recorded, not implemented)
+
+Findings from the assistant-side RAG/memory audit. They are **not implemented**;
+per [Distribution](#distribution) a library change needs its own branch and a
+`poetry lock` repin.
+
+- **Store hardening (T2).** `SQLiteProvider._connect` sets neither WAL nor
+  `busy_timeout` nor `check_same_thread=False`. Enable WAL and a busy timeout
+  like the assistant's own provider (ADR-021), and add a schema version
+  (`PRAGMA user_version`) guard so schema changes (including `created_at`,
+  below) need no store deletion.
+- **Atomic document add (T3).** `StorageManager.add` calls `add_document` and
+  `add_document_chunks` as two separate transactions; a failure between them
+  leaves a document row with no chunks. Wrap both in one `with connection:`
+  block. (`replace_document`, used by the assistant's memory path, is already one
+  transaction.)
+- **Move blocking SQLite off the event loop (S1).** `RagRetriever.retrieve()`
+  awaits the embedding call but runs the SQLite query/insert in the event-loop
+  thread; with T2's `check_same_thread=False` (plus a lock) these calls can move
+  to `asyncio.to_thread`, mirroring ADR-021.
+- **Reuse the embedding HTTP client (S3).** `llm/ollama_provider.py` builds a new
+  `httpx.AsyncClient` per embedding call; reuse one client instead.
+- **One-shot `k` selection for selective filters (S4).** Instead of doubling `k`
+  until enough matches arrive (up to ~12 KNN calls), run an indexed
+  `SELECT COUNT(*) ... WHERE <filters>` and pick `k` directly, keeping
+  `search_filtered` as the fallback (see [Metadata filters: cost and
+  limits](#metadata-filters-cost-and-limits)).
+- **Embedding-model/dimension guard (B6).** `embedding_dim` is baked into the
+  store and nothing detects query vectors from another model; record
+  `embedding_model`/`embedding_dim` in store metadata and fail loudly on a
+  mismatch instead of silently degrading or raising a dimension error.
+- **Provenance timestamps for EC-17.** Add an ISO 8601 `created_at` to
+  `ChunkMetadata` (and a filter index if needed) so recall can show dates;
+  requires the T2 schema-version guard.
+
+Assistant-side items (ordering fixes, `rag.score_threshold`, query-embedding
+reuse, EC-17 prompt) are tracked in `TODO.md` and [MEMORY.md](MEMORY.md).
+
 ## Known limitations
 
 Accepted for now; the RAG repository's README documents them from the library
