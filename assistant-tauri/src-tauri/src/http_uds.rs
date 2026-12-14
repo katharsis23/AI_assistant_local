@@ -5,13 +5,19 @@
 //! and reads to EOF: no keep-alive, no streaming, and the only framing we must
 //! understand is Content-Length or chunked.
 
-use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::UnixStream;
+use tokio::time::timeout;
+
+/// Upper bound for one request. Chat generation can take minutes (the Ollama
+/// provider's own request timeout is 300 s), so the transport must not cut a
+/// healthy turn short; a stalled server is reported instead of hanging forever.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// The `{code, message}` envelope the backend returns; Tauri serialises it as
 /// the rejection value so the TypeScript client can rebuild `BackendError`.
@@ -76,31 +82,46 @@ fn resolve_socket_path(
 /// Every call prints one line to stderr (visible in the `tauri dev` terminal):
 /// the method, path, HTTP status and duration, or the error envelope. Prompts
 /// and response bodies are not logged.
-pub fn request(method: &str, path: &str, body: Option<&Value>) -> Result<Value, ApiError> {
+pub async fn request(method: &str, path: &str, body: Option<&Value>) -> Result<Value, ApiError> {
     let started = Instant::now();
-    let result = request_inner(method, path, body);
+    let result = timeout(REQUEST_TIMEOUT, request_inner(method, path, body)).await;
     let elapsed = started.elapsed().as_secs_f64() * 1000.0;
-    match &result {
-        Ok((status, _)) => {
+    match result {
+        Ok(Ok((status, value))) => {
             eprintln!("[transport] {method} {path} -> {status} ({elapsed:.1} ms)");
+            Ok(value)
         }
-        Err(error) => {
+        Ok(Err(error)) => {
             eprintln!(
                 "[transport] {method} {path} !! {}: {} ({elapsed:.1} ms)",
                 error.code, error.message
             );
+            Err(error)
+        }
+        Err(_) => {
+            let error = ApiError::new(
+                "transport_error",
+                format!(
+                    "The assistant API did not respond within {} s.",
+                    REQUEST_TIMEOUT.as_secs()
+                ),
+            );
+            eprintln!(
+                "[transport] {method} {path} !! {}: {} ({elapsed:.1} ms)",
+                error.code, error.message
+            );
+            Err(error)
         }
     }
-    result.map(|(_, value)| value)
 }
 
-fn request_inner(
+async fn request_inner(
     method: &str,
     path: &str,
     body: Option<&Value>,
 ) -> Result<(u16, Value), ApiError> {
     let socket = socket_path();
-    let mut stream = UnixStream::connect(&socket).map_err(|err| {
+    let mut stream = UnixStream::connect(&socket).await.map_err(|err| {
         ApiError::new(
             "transport_error",
             format!(
@@ -123,12 +144,12 @@ fn request_inner(
     }
     head.push_str(&format!("Content-Length: {}\r\n\r\n", payload.len()));
 
-    stream.write_all(head.as_bytes()).map_err(transport_error)?;
-    stream.write_all(&payload).map_err(transport_error)?;
-    stream.flush().map_err(transport_error)?;
+    stream.write_all(head.as_bytes()).await.map_err(transport_error)?;
+    stream.write_all(&payload).await.map_err(transport_error)?;
+    stream.flush().await.map_err(transport_error)?;
 
     let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).map_err(transport_error)?;
+    stream.read_to_end(&mut raw).await.map_err(transport_error)?;
 
     let (status, body) = parse_response(&raw)?;
     let text = String::from_utf8_lossy(&body);
