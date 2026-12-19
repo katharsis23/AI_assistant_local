@@ -307,3 +307,36 @@ def test_tool_calling_is_declared_by_configuration_not_detected() -> None:
 def test_invalid_provider_config_raises_config_error() -> None:
     with pytest.raises(ConfigError):
         OllamaProvider(_settings(url=None))
+
+
+async def test_max_tokens_caps_the_output_not_the_context_window() -> None:
+    """``max_tokens`` maps to ``num_predict``; the window stays a capability."""
+
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["payload"] = json.loads(request.content)
+        return httpx.Response(200, json={"message": {"content": "ok"}})
+
+    provider = _provider(handler, context_window=4096)
+
+    assert provider.capabilities.context_window == 4096
+    await provider.generate(
+        LLMRequest(
+            messages=[Message(role=Role.user, content="x")],
+            options=GenerationOptions(max_tokens=32),
+        )
+    )
+    await provider.aclose()
+
+    payload = captured["payload"]
+    assert isinstance(payload, dict)
+    assert payload["options"] == {
+        "temperature": 0.7,
+        "top_p": 1.0,
+        "num_predict": 32,
+    }
+    # The context window is reported through capabilities and is never sent
+    # as a generation option (the prompt budget is ``context.context_budget``).
+    assert "num_ctx" not in payload["options"]
+    assert "context_window" not in payload

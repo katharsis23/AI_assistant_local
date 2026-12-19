@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from assistant.config.settings import load_settings
+from assistant.config.settings import Settings, load_settings
 from assistant.core.assistant import Assistant
 from assistant.errors import InvalidRequest
 from assistant.llm.protocol import LLMResponse
@@ -163,4 +163,79 @@ async def test_pipeline_skips_the_expression_tool_without_tool_calling() -> None
     assert llm.requests[0].tools == []
     assert result.expression is not None
     assert result.expression.expression_id == "neutral"
+    await assistant.close()
+
+
+# =========================================================================
+# Generation options (A4): configured options reach every request
+# =========================================================================
+
+
+async def _plain_assistant(
+    options: dict[str, object] | None = None,
+) -> tuple[Assistant, FakeLLMProvider, Settings]:
+    llm_config: dict[str, object] = {"provider": "ollama", "model": "fake-model"}
+    if options is not None:
+        llm_config["options"] = options
+    settings = load_settings(llm=llm_config)
+    database = InMemoryDatabase()
+    await database.upsert_persona(
+        Persona(id="p1", name="Test", system_prompt="You are helpful.")
+    )
+    llm = FakeLLMProvider(reply="Hi")
+    assistant = Assistant(
+        settings=settings, llm=llm, database=database, retriever=InMemoryRetriever()
+    )
+    return assistant, llm, settings
+
+
+async def test_the_pipeline_forwards_the_configured_generation_options() -> None:
+    assistant, llm, _ = await _plain_assistant(
+        {
+            "temperature": 0.2,
+            "top_p": 0.9,
+            "max_tokens": 128,
+            "stop": ["END"],
+        }
+    )
+
+    await assistant.chat(ChatRequest(persona_id="p1", text="Hello"))
+
+    options = llm.requests[0].options
+    assert options.temperature == 0.2
+    assert options.top_p == 0.9
+    assert options.max_tokens == 128
+    assert options.stop == ["END"]
+    await assistant.close()
+
+
+async def test_the_pipeline_forwards_the_default_generation_options() -> None:
+    assistant, llm, _ = await _plain_assistant()
+
+    await assistant.chat(ChatRequest(persona_id="p1", text="Hello"))
+
+    options = llm.requests[0].options
+    assert options.temperature == 0.7
+    assert options.top_p == 1.0
+    assert options.max_tokens is None
+    assert options.stop == []
+    await assistant.close()
+
+
+async def test_request_options_are_independent_of_the_settings() -> None:
+    assistant, llm, settings = await _plain_assistant(
+        {"temperature": 0.2, "max_tokens": 128}
+    )
+
+    await assistant.chat(ChatRequest(persona_id="p1", text="Hello"))
+    # A provider that mutates its request must not change the shared settings.
+    llm.requests[0].options.temperature = 0.99
+    llm.requests[0].options.max_tokens = 4096
+    assert settings.llm.options.temperature == 0.2
+    assert settings.llm.options.max_tokens == 128
+
+    await assistant.chat(ChatRequest(persona_id="p1", text="Again"))
+
+    assert llm.requests[1].options.temperature == 0.2
+    assert llm.requests[1].options.max_tokens == 128
     await assistant.close()

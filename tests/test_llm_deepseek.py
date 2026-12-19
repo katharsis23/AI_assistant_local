@@ -292,3 +292,38 @@ def test_invalid_provider_config_raises_config_error() -> None:
         DeepseekLLMProvider(
             _settings(api_key="test-key", provider_config={"timeout_seconds": "soon"})
         )
+
+
+async def test_max_tokens_caps_the_output_not_the_context_window() -> None:
+    """``max_tokens`` caps the reply; the window stays capability metadata."""
+
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["payload"] = json.loads(request.content)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    provider = _provider(
+        handler,
+        provider_config={
+            "url": "https://deepseek.test/v1",
+            "api_key_env": "ASSISTANT_TEST_DEEPSEEK_KEY",
+            "context_window": 8192,
+        },
+    )
+
+    assert provider.capabilities.context_window == 8192
+    await provider.generate(
+        LLMRequest(
+            messages=[Message(role=Role.user, content="x")],
+            options=GenerationOptions(max_tokens=32),
+        )
+    )
+    await provider.aclose()
+
+    payload = captured["payload"]
+    assert isinstance(payload, dict)
+    assert payload["max_tokens"] == 32
+    assert payload["temperature"] == 0.7
+    assert "context_window" not in payload
+    assert "num_ctx" not in payload
