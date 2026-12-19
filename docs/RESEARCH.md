@@ -1,6 +1,6 @@
 # Research
 
-**Status:** proposed experimental plan; a preliminary baseline (not yet the full A1 protocol) is recorded in [Baseline (v0.1.1-alpha)](#baseline-v011-alpha) below.
+**Status:** proposed experimental plan. A preliminary read-only baseline is recorded in [Baseline (v0.1.1-alpha)](#baseline-v011-alpha); the full, reproducible A1 baseline (protocol `a1-baseline-v1`) is recorded in [`A1 baseline protocol`](#a1-baseline-protocol-a1-baseline-v1-19122026).
 
 ## Main question
 
@@ -32,7 +32,7 @@ For each experiment record ID, hypothesis, dataset/scenarios, configuration, pro
 
 ## Baseline (v0.1.1-alpha)
 
-Preliminary read-only baseline captured on 19.12.2026 while on `dev` at commit `495c0e95`. This is **not** the full A1 protocol yet (no fixed labelled query set and no committed reproducible script); it records only what was measured directly, and no private text was captured.
+Preliminary read-only baseline captured on 19.12.2026 while on `dev` at commit `495c0e95`. This is **not** the full A1 protocol (no fixed labelled query set and no committed reproducible script); it records only what was measured directly, and no private text was captured. It is kept for the exploratory `TokenEstimator` and single-call embedding numbers; the reproducible A1 run is the section below.
 
 ### Environment
 
@@ -75,6 +75,110 @@ Interpretation: the first call includes model loading (~2.4 s); subsequent calls
 - Captured with an exploratory local script (not yet committed); a committed benchmark script and fixed query set remain part of A1.
 - Latencies are single samples and are sensitive to model warm-up and machine load.
 - Only chunk counts and timings were logged; no user text was recorded.
+
+## A1 baseline protocol (`a1-baseline-v1`, 19.12.2026)
+
+The first full A1 baseline captured with the committed script
+[`scripts/benchmark_baseline.py`](../scripts/benchmark_baseline.py). This
+supersedes the preliminary read-only baseline above: it has a fixed corpus, a
+fixed query set, repeat counts, p50/p95, embedding call counts and the full
+`pytest` output, and it can be re-run. D4 repeats exactly this protocol after
+optimisation.
+
+### Reproducibility manifest
+
+- **Protocol / corpus / query set:** `a1-baseline-v1` / `a1-synthetic-v1` /
+  `a1-synthetic-queries-v1`; only synthetic text is sent or measured.
+- **Commit:** `c326af88f3580add8131168be18969fe799a2cab` on `dev`
+  (`feature(benchmark): add the reproducible A1 baseline script`); the tree had
+  one unrelated unstaged edit (`docs/DEVELOPMENT_SPEC.md`, roadmap row).
+- **Command:** `nix-shell --run "poetry run python scripts/benchmark_baseline.py \
+  --mode both --output /tmp/baseline-a1.json"` (run here through the in-project
+  `.venv/bin/python`, the same interpreter `poetry run` resolves to).
+- **Corpus:** 10 persona facts, 10 global facts, 20 completed turns (the last 10
+  turns form the context history), 12 queries; `top_k=5`.
+- **Sampling:** 200 offline samples per measurement, 5 live
+  retrieval/indexing/context samples, 3 live generation samples after one
+  discarded warm-up; the first call of every offline series is a discarded
+  warm-up; percentiles are nearest-rank over sorted samples.
+- **Generation config:** temperature 0.7, top_p 1.0, max_tokens unset; context
+  budget 8192 tokens with 1024 reserved for output; history limit 20.
+- **Environment:** NixOS, Linux 6.18.45 x86_64, 12 logical CPUs (AMD Ryzen 5
+  7500F), 30.93 GiB RAM, Python 3.13.15; `ai-framework-assistant` 0.1.0,
+  `documentation-helper` 0.2.0, pydantic 2.14.4, pydantic-settings 2.16.4,
+  httpx 0.29.0, fastapi 0.167.0, pytest 9.2.0, ruff 0.17.7, mypy 2.4.1.
+- **Models:** Ollama 0.32.14; generation `mistral-nemo:12b-instruct-2407-q4_0`
+  (digest `e7e06d10…`, 7.07 GB, the configured `llm.model`, not a fallback);
+  embedding `bge-m3` (`bge-m3:latest`, digest `79076464…`, 1.16 GB, 1024 dim);
+  LLM endpoint `http://0.0.0.0:11434`, embedding endpoint
+  `http://localhost:11434`. The vector store is a temporary SQLite file removed
+  after the run (`data/rag_store.db` is untouched).
+
+### Test suite (`python -m pytest -q`)
+
+`172 passed, 1 warning in 5.28s` (returncode 0). The single warning is a
+third-party `StarletteDeprecationWarning` from FastAPI's `TestClient` import.
+
+### Offline benchmarks (in-process fakes)
+
+These measure Python orchestration only (token estimate, budget, persistence of
+one turn) — no model and no embedding round-trip.
+
+| Measurement | n | p50 (ms) | p95 (ms) | min (ms) | max (ms) | mean (ms) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Context build (recall + budget) | 200 | 0.161 | 0.173 | 0.158 | 0.209 | 0.163 |
+| Retrieval (`recall_facts` + `recall_dialogue`) | 200 | 0.091 | 0.096 | 0.090 | 0.102 | 0.092 |
+| Indexing one turn | 200 | 0.005 | 0.006 | 0.005 | 0.013 | 0.006 |
+| Complete `Assistant.chat` turn | 200 | 0.187 | 0.376 | 0.180 | 0.508 | 0.206 |
+
+Embedding call counts per turn: 3 `retrieve` + 1 `index_text` = **4** estimated
+embedding calls.
+
+### Live benchmarks (Ollama + real documentation-helper)
+
+One retrieval sample is `recall_facts` (2 filtered searches) plus
+`recall_dialogue` (1 search); the first ("cold") sample is reported separately
+from the warm series. Context build is a full `ContextBuilder.build` over the
+seeded corpus.
+
+| Measurement | n | p50 (ms) | p95 (ms) | min (ms) | max (ms) | mean (ms) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Retrieval (cold, first sample) | 1 | — | — | 507.304 | 507.304 | 507.304 |
+| Retrieval (warm) | 5 | 517.061 | 532.716 | 509.326 | 532.716 | 518.844 |
+| Indexing one turn | 5 | 199.366 | 214.786 | 193.793 | 214.786 | 202.754 |
+| Context build | 5 | 540.157 | 547.290 | 480.969 | 547.290 | 529.545 |
+| Complete `/chat` turn (after warm-up) | 3 | 9500.718 | 9588.144 | 9277.879 | 9588.144 | 9455.580 |
+
+Embedding call counts (counted by the retriever spy, one call per retrieve and
+per index): recall 3, context build 3, `index_turn` 1; a complete turn issues
+**4 embedding calls** (3 searches + 1 turn index). The measured section made 36
+`retrieve` and 5 `index_text` calls in total, as the protocol prescribes.
+
+### Memory
+
+Assistant process at the end of the run: peak RSS 78.18 MiB, current RSS
+79.03 MiB. This is the Python process only — the Ollama server (model weights,
+KV cache) is a separate process and is not included.
+
+### Interpretation and limitations
+
+- Live retrieval (~517 ms) is dominated by three embedding round-trips at
+  ~170 ms each, which confirms the D1 hypothesis (one query is embedded three
+  times per turn); context build adds ~20–25 ms of orchestration on top.
+- A live turn (~9.5 s) is dominated by generation on the 12B model; retrieval is
+  ~5% of it. Faster retrieval alone therefore cannot be claimed to speed up
+  end-to-end latency by a multiple — D4 must report both numbers.
+- Indexing one turn (~200 ms) is a single embedding call.
+- "Cold" retrieval only means the first measured recall in this process: the
+  `bge-m3` model was already loaded in Ollama by the seeding phase, so model
+  load time (~2.5 s per the preliminary baseline) is not included. The
+  generation warm-up that loads the 12B model is discarded and not reported.
+- Generation n=3 on one machine and one model; treat p95 as indicative, not as a
+  population estimate. The offline numbers are pure Python and should be read
+  as the orchestration floor.
+- Raw JSON with the full manifest and pytest output was written to
+  `/tmp/baseline_a1.json` for this commit and is not versioned; re-running the
+  documented command reproduces it.
 
 ## Researches
 
