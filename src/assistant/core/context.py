@@ -1,11 +1,13 @@
 """Context construction: sources, token estimation and budgeting.
 
 ``ContextSource`` is the extension seam for new context content
-(``CLASS_DIAGRAM.md`` §3 and §9). Retrieved material is data, never
-instructions (EC-13). The budget reserves room for the answer, selects the
-newest completed history turns first and keeps them whole (A3), and raises a
-typed error instead of silently overflowing when the required content (persona
-and the current query) does not fit.
+(``CLASS_DIAGRAM.md`` §3 and §9). The system prompt is two ordered,
+non-droppable blocks: core rules (``BasePromptSource``, priority 110) and the
+persona character (``PersonaSource``, priority 100). Retrieved material is
+data, never instructions (EC-13). The budget reserves room for the answer,
+selects the newest completed history turns first and keeps them whole (A3),
+and raises a typed error instead of silently overflowing when the required
+content (base rules, persona and the current query) does not fit.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel
 
+from assistant.core.prompt import BASE_SYSTEM_PROMPT, persona_prompt
 from assistant.errors import InvalidRequest
 from assistant.llm.protocol import LLMRequest
 from assistant.memory.service import MemoryService
@@ -65,15 +68,40 @@ class TokenEstimator:
         return math.ceil(len(normalized) / self.chars_per_token)
 
 
+class BasePromptSource:
+    """Injects the core system rules for every persona (B1, non-droppable).
+
+    The rules are core policy, so they precede the persona block by priority
+    and are charged as mandatory context: a tight budget drops history and
+    recalled memory, never the rules. A persona with no character of its own
+    (EC-03) still receives them.
+    """
+
+    name = "base_prompt"
+    priority = 110
+
+    async def collect(self, state: ChatState, user_text: str) -> list[ContextItem]:
+        return [
+            ContextItem(
+                message=Message(role=Role.system, content=BASE_SYSTEM_PROMPT),
+                priority=self.priority,
+                droppable=False,
+            )
+        ]
+
+
 class PersonaSource:
-    """Injects the persona system prompt and personality (non-droppable)."""
+    """Injects the persona character block (non-droppable).
+
+    Only voice and behaviour: the base rules arrive from
+    :class:`BasePromptSource`, so they can never be missing or duplicated.
+    """
 
     name = "persona"
     priority = 100
 
     async def collect(self, state: ChatState, user_text: str) -> list[ContextItem]:
-        parts = [state.persona.system_prompt, state.persona.personality]
-        text = "\n".join(part for part in parts if part)
+        text = persona_prompt(state.persona)
         if not text:
             return []
         return [

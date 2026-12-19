@@ -11,6 +11,7 @@ from contextlib import AsyncExitStack
 
 from assistant.config.settings import Settings
 from assistant.core.context import (
+    BasePromptSource,
     ContextBuilder,
     DialogueMemorySource,
     FactsSource,
@@ -72,6 +73,7 @@ class Assistant:
         self._expression = ExpressionResolver()
         self._context = ContextBuilder(
             sources=[
+                BasePromptSource(),
                 PersonaSource(),
                 FactsSource(self._memory),
                 HistorySource(),
