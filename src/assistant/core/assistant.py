@@ -7,6 +7,7 @@ models. Errors are typed exceptions with stable codes.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from contextlib import AsyncExitStack
 
 from assistant.config.settings import Settings
 from assistant.core.context import (
@@ -57,6 +58,12 @@ class Assistant:
         self._llm = llm
         self._database = database  # We should use Controller instead of Provider directly. And bootstrap controller
         self._retriever = retriever
+        # The facade is the single owner of the three providers: the stack
+        # closes them in LIFO order (llm, retriever, database) exactly once.
+        self._exit_stack = AsyncExitStack()
+        self._exit_stack.push_async_callback(self._database.aclose)
+        self._exit_stack.push_async_callback(self._retriever.aclose)
+        self._exit_stack.push_async_callback(self._llm.aclose)
         self._controller = DatabaseController(database)
         self._memory = MemoryService(retriever, settings.rag)
         self._tool_registry = ToolRegistry()
@@ -185,7 +192,12 @@ class Assistant:
         )
 
     async def close(self) -> None:
-        await self._llm.aclose()
-        await self._retriever.aclose()
-        await self._database.aclose()
-        await self._retriever.aclose()
+        """Close every owned provider once.
+
+        ``AsyncExitStack`` runs the registered closers (llm, retriever,
+        database) even when one of them fails, then drains them: a failing
+        closer never blocks the rest, a repeat call is a no-op, and a close
+        interrupted by cancellation still runs the remaining closers (the
+        interrupted one is not retried).
+        """
+        await self._exit_stack.aclose()
