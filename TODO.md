@@ -29,6 +29,12 @@ Unchecked items are planned, not implementation claims.
 - [x] A4 — `GenerationOptions`: `ChatPipeline` attaches a deep copy of `llm.options` to the request, so the first call and every tool-loop call carry the configured `temperature`/`top_p`/`max_tokens`/`stop`; `Settings` is never mutated, adapter payloads are verified and unsupported options are documented (`PROVIDERS.md`, `CONFIGURATION.md`).
 - [x] A5 — scope isolation: reserved persona id `__global__` is rejected on all create/update paths (`DatabaseController`, `MemoryService.remember_fact`, HTTP 400) and legacy rows are audited at startup without deletion (EC-18, ADR-028 note, `tests/test_scope_isolation.py`).
 
+## v0.1.2 response quality (`DEVELOPMENT_SPEC.md` B1–B6)
+
+- [x] B1 — base system prompt: core rules (`core.prompt.BASE_SYSTEM_PROMPT`) and the persona character (`core.prompt.persona_prompt`) are two ordered, non-droppable `system` messages — `BasePromptSource` (110) then `PersonaSource` (100); the rules carry adaptive detail instead of "Answer concisely", and the default persona prompt/description are character-only. No schema change or migration; mandatory overflow still raises `context_budget_exceeded` (`tests/test_prompt.py`, `PERSONAS.md`).
+- [ ] B1 follow-up — live A/B comparison of adaptive answers (simple/complex queries, Ukrainian preserved, no fabricated memories) against the A1 baseline on a real model.
+- [ ] B2–B6 — parameters/budget, persona behaviour, few-shot examples, `LLMCapabilities` integration, streaming (planned, see `DEVELOPMENT_SPEC.md`).
+
 ## Implementation order (bottom-up; the facade is finished last)
 
 `CLASS_DIAGRAM.md` §12 defines the stub order; this list tracks it. Leaves come first — providers, storage, retrieval — then the pipeline, then transport and UI, and the `Assistant` facade surface is finalized last: it only delegates to its collaborators, so freezing it earlier would lock signatures that the real providers have not yet proven. Every step ends with a tested, demonstrable slice, so the project can stop after any of them.

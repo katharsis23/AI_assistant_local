@@ -191,6 +191,7 @@ class ContextItem {
     +droppable bool
 }
 
+class BasePromptSource
 class PersonaSource
 class HistorySource
 class FactsSource
