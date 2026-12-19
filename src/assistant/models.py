@@ -56,10 +56,7 @@ class GenerationOptions(BaseModel):
     top_p: float = 1.0
     max_tokens: int | None = None
     stop: list[str] = Field(default_factory=list)
-    available_expressions: dict[str, str] | None = Field(
-        default_factory=dict
-    )  # Or use Persona model class at all
-    # TODO: I think we should expand options with expressions and persona
+    available_expressions: dict[str, str] | None = Field(default_factory=dict)
 
 
 class Usage(BaseModel):
