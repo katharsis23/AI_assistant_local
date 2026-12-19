@@ -160,7 +160,7 @@ def load_settings(config_file: str | Path | None = None, **overrides: Any) -> Se
     repository root is used when present.
     """
     if config_file is None:
-        return Settings(**overrides)
+        return _apply_overrides(Settings(**overrides), overrides)
 
     path = Path(config_file)
 
@@ -181,4 +181,22 @@ def load_settings(config_file: str | Path | None = None, **overrides: Any) -> Se
                 file_secret_settings,
             )
 
-    return _FileSettings(**overrides)
+    return _apply_overrides(_FileSettings(**overrides), overrides)
+
+
+def _apply_overrides(settings: Settings, overrides: dict[str, Any]) -> Settings:
+    """Let an explicit mapping override replace a whole group.
+
+    pydantic-settings deep-merges nested dictionaries across sources, so a
+    value from the JSON file would otherwise survive an explicit override:
+    ``rag={"provider_config": {}}`` would keep the file's provider config.
+    Explicit overrides have the highest precedence (``CONFIGURATION.md``), so
+    each provided group is re-validated on its own and swapped in wholesale;
+    keys the override omits fall back to the field defaults.
+    """
+    updates: dict[str, Any] = {}
+    for key, value in overrides.items():
+        current = getattr(settings, key, None)
+        if isinstance(value, dict) and isinstance(current, BaseModel):
+            updates[key] = type(current).model_validate(value)
+    return settings.model_copy(update=updates) if updates else settings

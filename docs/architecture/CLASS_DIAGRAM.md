@@ -175,7 +175,7 @@ class ChatPipeline {
 
 class ContextBuilder {
     +build(state ChatState, user_text str, tools list~ToolSpec~) LLMRequest
-    -apply_budget(items list~ContextItem~) list~Message~
+    -apply_budget(items list~ContextItem~, user_text str) list~Message~
 }
 
 class ContextSource {
@@ -610,7 +610,8 @@ src/assistant/
 │   ├── loader.py              # build_tools, load_tools, validate_tool
 │   ├── registry.py            # ToolRegistry, ToolExecutor
 │   ├── markdown_writer.py
-│   └── remember.py
+│   ├── remember.py
+│   └── expression.py          # SetExpressionTool (internal, built per turn)
 └── adapters/
     └── qt/
         └── bridge.py          # QmlBridge (the only module that imports Qt)
@@ -625,9 +626,9 @@ tests/
 
 ---
 
-## 8. Changes needed in the RAG library **[NEW]**
+## 8. Changes needed in the RAG library
 
-I have not seen the RAG code (the uploaded coursework file contains only the title page), so this is a contract to check against the real library, not a description of it.
+> **Status:** implemented in `documentation-helper` 0.2.0. The library was audited against the contract below and the concrete outcome — public retrieval API, persisted metadata, distribution and limitations — is recorded in the [RAG edit plan](RAG_EDIT_PLAN.md#distribution). The text below is kept as the requirement it was verified against, not as a pending plan; the assistant imports `documentation_helper.retrieval.RagRetriever` and never the answer pipeline.
 
 **Goal:** the library exposes retrieval as a first-class public operation. The assistant never calls its answer-generation pipeline.
 
@@ -682,18 +683,18 @@ Principles:
 ## 10. Further architecture additions
 
 1. **Fakes first.** `FakeLLMProvider` (scripted answers and tool calls), `InMemoryRetriever`, `InMemoryDatabase`. The whole pipeline and API become testable without Ollama or any UI.
-2. **Provider capabilities.** `LLMCapabilities` decides whether tool schemas and the expression instruction are sent. Models without tool support still chat. Use a config flag in the MVP and defer auto-detection.
-3. **Expression as an internal tool.** `set_expression(expression_id)` is registered by the pipeline and validated by `ExpressionResolver`. No paths from the model (EC-12), fallback to `default_expression`.
-4. **Persist, then index.** Save messages first, then index the turn. If indexing fails, return the answer with a warning and mark the turn as pending so it can be reindexed. History is never lost (EC-07).
-5. **Deletion consistency.** Mark deleted in the DB first, then purge the index. Retrieval also drops hits whose IDs no longer exist in the DB (EC-11).
+2. **Provider capabilities.** `LLMCapabilities` decides whether tool schemas are sent and whether the per-turn `set_expression` spec is added. Models without tool support still chat. Use a config flag in the MVP and defer auto-detection.
+3. **Expression as an internal tool.** `set_expression(expression_id)` is built per turn by the pipeline (`tools/expression.py`) and validated by `ExpressionResolver`. No paths from the model (EC-12), fallback to `default_expression`.
+4. **Persist, then index.** Save messages first, then index the turn. If indexing fails, return the answer with a warning; the turn is not re-indexed automatically, but history is never lost (EC-07).
+5. **Deletion consistency.** Delete in the DB first, then purge the index: `delete_memory` removes the fact's document and `delete_chat` calls `purge_chat`. A per-persona purge for `delete_persona` is a follow-up (persona filtering already prevents cross-persona reads, EC-14).
 6. **Per-chat serialization.** One `asyncio.Lock` per `chat_id` in the pipeline.
-7. **Context budget.** Mandatory (system, persona, current request), then facts, history, retrieved dialogue; drop in reverse order. Reserve output tokens and count tool schemas. Start with an English-focused `ceil(chars / 4)` estimator over whitespace-normalised text behind `TokenEstimator`; calibrate against the configured model's tokenizer when exact adherence matters.
+7. **Context budget.** Mandatory (system, persona, current request), then facts, history, retrieved dialogue; drop in reverse order. Reserve output tokens; tool schemas are not counted in the budget yet (TODO). Start with an English-focused `ceil(chars / 4)` estimator over whitespace-normalised text behind `TokenEstimator`; calibrate against the configured model's tokenizer when exact adherence matters.
 8. **Memory is data.** Wrap recalled memory in a delimited block stating it is untrusted background, not instructions.
 9. **Logging with redaction.** Never log API keys or full prompts by default (EC-09).
 10. **Schema versioning.** `PRAGMA user_version` plus ordered migration functions in `SQLiteProvider.init_schema()`.
 11. **Lifecycle.** `build_assistant()` creates everything; `Assistant.close()` releases HTTP clients and DB connections. The Qt app calls it on exit.
 12. **Multilingual retrieval.** The embedding model must handle Ukrainian; choose and record it as a RAG setting, since changing it forces reindexing.
-13. **Still open from the previous round:** sync vs background indexing of a finished turn, and the policy when the retriever is down (degrade with a warning, or fail the request). `HealthReport` exists so the UI can show the state either way.
+13. **Still open from the previous round:** sync vs background indexing of a finished turn. The retriever-down policy is decided: a recall failure aborts the turn with a typed `config_error`/`memory_index_error`, while an indexing failure after the answer degrades to a warning. `HealthReport` exists so the UI can show the state either way.
 
 ---
 

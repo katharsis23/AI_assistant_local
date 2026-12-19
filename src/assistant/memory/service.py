@@ -10,8 +10,17 @@ from __future__ import annotations
 from uuid import uuid4
 
 from assistant.config.settings import RagSettings
+from assistant.logging import get_logger
 from assistant.memory.protocol import Retriever
 from assistant.models import MemoryEntry, RetrievedChunk, StoredMessage
+
+logger = get_logger("retriever")
+
+#: Index tag for facts that are not persona-scoped. The retrieval backend drops
+#: ``None`` tag values, so a global fact is stored under this sentinel scope
+#: instead; the public :class:`~assistant.models.MemoryEntry` still keeps
+#: ``persona_id=None`` as the source of truth.
+GLOBAL_PERSONA_SCOPE = "__global__"
 
 
 class MemoryService:
@@ -22,15 +31,39 @@ class MemoryService:
         self._settings = settings
 
     async def recall_facts(self, query: str, persona_id: str) -> list[RetrievedChunk]:
-        return await self._retriever.retrieve(
+        """Recall persona-scoped facts plus global facts, scoped first.
+
+        Global facts live under :data:`GLOBAL_PERSONA_SCOPE` because the backend
+        drops ``None`` tag values. Two equality-filtered queries keep recall
+        exact (EC-14): another persona's facts can never leak in.
+        """
+        logger.debug(
+            "recall facts persona=%s query_chars=%d top_k=%d",
+            persona_id,
+            len(query),
+            self._settings.top_k,
+        )
+        scoped = await self._retriever.retrieve(
             query,
             top_k=self._settings.top_k,
             filters={"kind": "fact", "persona_id": persona_id},
         )
+        global_facts = await self._retriever.retrieve(
+            query,
+            top_k=self._settings.top_k,
+            filters={"kind": "fact", "persona_id": GLOBAL_PERSONA_SCOPE},
+        )
+        return _dedupe_by_id(scoped, global_facts)
 
     async def recall_dialogue(
         self, query: str, persona_id: str
     ) -> list[RetrievedChunk]:
+        logger.debug(
+            "recall dialogue persona=%s query_chars=%d top_k=%d",
+            persona_id,
+            len(query),
+            self._settings.top_k,
+        )
         return await self._retriever.retrieve(
             query,
             top_k=self._settings.top_k,
@@ -55,21 +88,49 @@ class MemoryService:
             "persona_id": persona_id,
             "message_id": user_msg.id,
         }
-        await self._retriever.index_text(doc_id, text, metadata)
+        logger.debug(
+            "index turn chat=%s persona=%s chars=%d", chat_id, persona_id, len(text)
+        )
+        try:
+            await self._retriever.index_text(doc_id, text, metadata)
+        except Exception:
+            logger.exception(
+                "index turn failed chat=%s persona=%s", chat_id, persona_id
+            )
+            raise
 
     async def remember_fact(
         self, text: str, persona_id: str | None = None
     ) -> MemoryEntry:
         entry = MemoryEntry(id=f"fact-{uuid4().hex}", persona_id=persona_id, text=text)
+        scope = GLOBAL_PERSONA_SCOPE if persona_id is None else persona_id
+        logger.info(
+            "remember fact persona=%s scope=%s chars=%d", persona_id, scope, len(text)
+        )
         await self._retriever.index_text(
             doc_id=entry.id,
             text=text,
-            metadata={"kind": "fact", "persona_id": persona_id},
+            metadata={"kind": "fact", "persona_id": scope},
         )
         return entry
 
     async def delete_memory(self, memory_id: str) -> None:
+        logger.debug("delete memory id=%s", memory_id)
         await self._retriever.delete([memory_id])
 
     async def purge_chat(self, chat_id: str) -> None:
+        logger.info("purging the memory index for chat=%s", chat_id)
         await self._retriever.delete_where({"chat_id": chat_id})
+
+
+def _dedupe_by_id(
+    first: list[RetrievedChunk], second: list[RetrievedChunk]
+) -> list[RetrievedChunk]:
+    """Merge two ranked lists, keeping the first occurrence of each id."""
+    seen = {chunk.id for chunk in first}
+    merged = list(first)
+    for chunk in second:
+        if chunk.id not in seen:
+            seen.add(chunk.id)
+            merged.append(chunk)
+    return merged

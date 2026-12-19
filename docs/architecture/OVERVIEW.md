@@ -1,6 +1,6 @@
 # Architecture overview
 
-Status: agreed architectural direction; proposed implementation details are marked in the individual documents. No implementation is claimed.
+Status: agreed architectural direction; each document marks implemented versus proposed details. Accepted decisions override proposals; see the [decision log](DECISIONS.md).
 
 The product is a complete, extensible, Linux-first personalized AI assistant, not a general-purpose framework. Use a modular monolith for the Python backend; the QML client may run separately. Prefer the existing RAG project's Config → Core → Protocol → Provider approach, with pragmatic coupling and minimal abstractions.
 
@@ -29,6 +29,6 @@ This diagram mixes runtime calls and component creation; it is not an import-dep
 - Model/prompt evaluation and Linux/NixOS verification.
 
 ## Non-goals
-Streaming, Faster Whisper, centralized permissions, sandboxing, hot reload, distributed execution, independent package per provider, Windows/macOS testing, complex autonomous agents and separate persona roles. Existing RAG may remain a separate reusable library.
+Streaming, Faster Whisper, centralized permissions, sandboxing, hot reload, distributed execution, independent package per provider, Windows/macOS testing, complex autonomous agents and separate persona roles. The existing RAG project is reused as a separate retrieval-only library, installed as a pinned dependency (ADR-025).
 
 See [index](../ARCHITECTURE.md) for task-specific details.

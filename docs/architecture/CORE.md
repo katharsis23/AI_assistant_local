@@ -8,7 +8,7 @@ Accepted: an Assistant facade/pipeline owns application orchestration independen
 - Persist the completed response and update memory index according to the memory policy.
 - Return a transport-neutral result, including optional expression selection and structured errors.
 
-Proposed flow: validate request → load state → retrieve relevant memory → build structured messages → generate → bounded tool loop if needed → persist response → index completed turn → return result. Exact transaction boundaries and retry behavior are open.
+Implemented flow: validate request → load state → retrieve relevant memory → build structured messages → generate → bounded tool loop if needed → persist response → index completed turn → return result. Exact transaction boundaries and retry behavior are open.
 
 Use one pipeline for chat and agent behavior. Memory and personalization apply regardless of tool availability. A persona is not a role or a separate agent implementation. Models without tool support can still chat. Keep the facade small by delegating context, persistence and tool execution to focused components where useful; do not introduce a protocol for every helper.
 

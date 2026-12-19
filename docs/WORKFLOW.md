@@ -79,6 +79,17 @@ A release is a `release:` commit plus an annotated tag on `main`:
 
 Rules: tags are annotated, named `vMAJOR.MINOR.PATCH`, and only ever point at a `main` commit — never at a feature branch, never moved afterwards. The current version is `0.1.0` and no release is tagged yet, because `main` does not contain the implemented providers.
 
+### Library releases
+
+The RAG library (`documentation-helper`) is released from `/home/daniel/Projects/AI_documentation_helper` on its own cadence and consumed here through a pinned git ref (ADR-025). Its tags are the library's business; this repository only records which commit it uses:
+
+1. In the library repo: bump `version` in `pyproject.toml`, run the tests and `poetry build`, commit on `dev`, merge to `main`.
+2. Tag the library: `git tag -a vX.Y.Z -m "vX.Y.Z"` and `git push origin main --follow-tags`.
+3. Here: point the dependency at that tag (`...@vX.Y.Z`; a branch ref is acceptable only while integrating an unreleased change), then run `poetry lock`, `poetry install` and `poetry run pytest tests/test_memory.py`.
+4. Commit `pyproject.toml` and `poetry.lock` together under `feature(memory):`/`chore:`. Never edit `poetry.lock` by hand.
+
+The lock stores the resolved commit (`resolved_reference`), so pushing new commits to the same branch does not change an installed environment until `poetry lock` runs again, and a machine that cannot reach GitHub cannot install the dependency at all (EC-10).
+
 ## Practical notes
 
 - This model is adopted **from now on**. Earlier commits keep their messages (`feat:`, `chore:`, `docs:`) and are never rewritten, amended, rebased or squashed to fit the new labels; history that already exists is left intact. The `commit-msg` hook only validates the message being created.

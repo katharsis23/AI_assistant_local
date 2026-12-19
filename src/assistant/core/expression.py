@@ -1,7 +1,9 @@
-"""Expression selection with a safe fallback (``PERSONAS.md``, EC-12).
+"""Expression resolution with a safe fallback (``PERSONAS.md``, EC-12).
 
-The model may only request identifiers that exist in the persona mapping;
-anything else falls back to ``default_expression`` and never becomes a path.
+The model picks an expression through the ``set_expression`` tool in
+:mod:`assistant.tools.expression`; :class:`ExpressionResolver` is the final
+authority: anything unknown falls back to ``default_expression`` and never
+becomes a path (ADR-016).
 """
 
 from __future__ import annotations

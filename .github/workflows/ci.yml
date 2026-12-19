@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  POETRY_VERSION: "2.4.1"
+  # The RAG library is declared in pyproject.toml as `git+ssh://` (ADR-025) but
+  # its repository is public, so CI rewrites the dependency URL to HTTPS instead
+  # of provisioning an SSH key. Poetry clones through dulwich by default, which
+  # ignores git's `url.*.insteadOf`, so the system git client is required too.
+  POETRY_SYSTEM_GIT_CLIENT: "true"
+
+jobs:
+  quality:
+    name: Lint, Format & Types
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Poetry
+        run: pipx install poetry==${{ env.POETRY_VERSION }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: poetry
+
+      - name: Use HTTPS for the public RAG library dependency
+        run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+
+      - name: Verify lock file is up to date
+        run: poetry check --lock
+
+      - name: Install dependencies
+        run: poetry install --no-interaction --no-ansi
+
+      - name: Ruff lint
+        run: poetry run ruff check src tests
+
+      - name: Ruff format check
+        run: poetry run ruff format src tests --check
+
+      - name: Mypy type check
+        run: poetry run mypy src
+
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Poetry
+        run: pipx install poetry==${{ env.POETRY_VERSION }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: poetry
+
+      - name: Use HTTPS for the public RAG library dependency
+        run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+
+      - name: Verify lock file is up to date
+        run: poetry check --lock
+
+      - name: Install dependencies
+        run: poetry install --no-interaction --no-ansi
+
+      - name: Run pytest
+        run: poetry run pytest -q

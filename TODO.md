@@ -3,8 +3,9 @@
 Unchecked items are planned, not implementation claims.
 
 ## Foundation
+- [ ] **Persona welcome message (proposed, out of the current MVP scope):** store an optional opening message on the persona and show it by the clients when a chat is created or first opened, before the first user turn.
 - [ ] Review architecture decisions and confirm proposed memory/tool policies.
-- [ ] Audit reusable RAG, notes, FastAPI and QML code and licenses.
+- [x] Audit reusable RAG, notes, FastAPI and QML code and licenses.
 - [x] Initialize Poetry, verify the Nix shell and test tooling (pytest/ruff/mypy).
 - [x] Select the license: MIT (ADR-005); third-party dependency licenses still need verification.
 - [x] Implement settings (JSON config), provider contracts and the async facade skeleton.
@@ -13,9 +14,10 @@ Unchecked items are planned, not implementation claims.
 - [ ] Calibrate the token estimator against the configured model's tokenizer; count tool schemas in the budget.
 - [x] Add `TOOLS_REGISTRY` with a `ToolContext` (settings + persona + narrow capabilities) and a bounded tool loop; `tools.enabled` is validated and unknown names raise `ConfigError` (ADR-020).
 - [ ] Ship an example externally distributed tool package against the `TOOLS` module contract; version `assistant.tools.api`.
-- [x] Implement the concrete LLM adapters (`ollama`, `deepseek`) and the SQLite provider; the RAG adapter is still pending (*Implementation order* below).
+- [x] Implement the concrete LLM adapters (`ollama`, `deepseek`), the SQLite provider and the memory adapter over the retrieval-only RAG library (*Implementation order* below).
 - [ ] Move the default config file to `$XDG_CONFIG_HOME/assistant/config.json` (see `settings.py` note).
 - [x] Extend the pre-commit hook with ruff, mypy and pytest; hooks resolve the environment via `scripts/precommit.sh` and skip `docs/` for whitespace.
+- [x] Structured console logging (`assistant.logging`, tags `server`/`transport`/`core`/`llm`/`database`/`retriever`/`tools`), one request line with an `X-Request-ID`, and a typed `internal_error` envelope with a logged traceback for unexpected exceptions (ADR-027).
 - [x] Adopt the branch model `feature/<slug>` → `dev` → `main`, the commit labels (`feature`, `fix`, `tests`, `docs`, `release`) and the `commit-msg` check (`docs/WORKFLOW.md`).
 - [ ] Tag the first release (`v0.1.0`) once `dev` is merged into `main`, and enable the `commit-msg` hook in each clone from the Nix environment (`nix-shell --run "pre-commit install --hook-type commit-msg"`).
 
@@ -29,15 +31,52 @@ Unchecked items are planned, not implementation claims.
 - [x] §12 step 1b — `OllamaProvider`: non-streaming `generate`, tool specs and tool calls, capabilities declared by `provider_config`, provider error translation; contract tests through `httpx.MockTransport`.
 - [x] §12 step 1b — remote LLM adapter: `DeepseekLLMProvider` (OpenAI-compatible), API key from `llm.api_key` or the environment variable named by `provider_config.api_key_env` (EC-09); the placeholder `remote` name was replaced.
 - [x] §12 step 2 — `init_schema()` runs at startup and a default persona is seeded. `build_assistant` is `async` and calls `Assistant.start()`, so a store written by a newer build fails startup instead of surfacing in `health()` (ADR-024); the seed is insert-only, so a user-edited default persona survives restarts.
-- [ ] §12 step 3 — RAG: retrieval-only changes in the library (`RAG_EDIT_PLAN.md`) and `memory/rag_adapter.py`; recall, index, delete and chat purge verified with `InMemoryRetriever` and then with the real library.
+- [x] §12 step 3 — RAG: retrieval-only changes in the library (`RAG_EDIT_PLAN.md`, branch `feature/retrieval-only-library`) and `memory/rag_adapter.py`; recall, index, delete and `MemoryService.purge_chat` verified with `InMemoryRetriever` and then with the real installed library. The library ships as its own wheel and is declared as a PEP 508 git dependency (`documentation-helper`, pinned to the feature branch until the first tag), so `poetry install` covers it; its metadata-filter cost, the sqlite-vec `k ≤ 4096` fallback and the remaining limitations are recorded in `RAG_EDIT_PLAN.md`. `Assistant.delete_chat` now calls `purge_chat`, so a deleted chat's turn embeddings leave the index (ADR-025).
 - [ ] §12 step 3 — context budget: calibrated token counting and tool schemas counted in the budget.
-- [ ] §12 step 4 — persona expressions end to end: persist the mapping, decide the trigger encoding (ADR-016), keep the safe fallback.
+- [x] §12 step 3 — inject recall into the chat context: `FactsSource`/`DialogueMemorySource` now read the index through `async` sources, recalled text is wrapped as delimited background data (EC-13), dialogue turns already in history are skipped by `message_id`, and global facts are recalled through a `__global__` sentinel scope (scoped first, no cross-persona leak, EC-14). `Assistant.delete_chat` now calls `MemoryService.purge_chat`.
+- [ ] Persona deletion leaves embeddings behind: `Assistant.delete_persona` cascades in the database but that persona's turn and fact documents stay in the retrieval index, so a recreated persona id could resurface stale text. Purge them with a per-persona `delete_where({"persona_id": ...})` (keep the `__global__` facts); persona filtering only prevents cross-persona leakage. (ADR-028; tracked in the hardening backlog below.)
+- [x] §12 step 4 — persona expressions end to end: a separate `set_expression` tool is advertised only when the persona declares expressions and the provider supports tool calling; the pipeline routes the call, validates the id against the persona and records the selection, and `ExpressionResolver` remains the final authority (unknown → `default_expression`, `fallback_used=True`, never a path, EC-12). Persistence and the mapping format were already in place.
 - [ ] - Using (`NOTES_EDIT_PLAN.md`) edit the existing tool and implement as the library
 - [x] §12 step 5 — unified tool API, `TOOLS` modules, Markdown writer and the bounded tool loop (ADR-020).
 - [x] §12 step 6a — FastAPI thin adapter: DTOs, error-to-HTTP mapping, startup/shutdown lifecycle. Served with uvicorn on a **Unix domain socket by default** (ADR-023): `transport` settings group, `0o600` socket in `$XDG_RUNTIME_DIR/assistant/`, stale-socket cleanup on start and removal on exit (including SIGINT/SIGTERM), filesystem problems as typed `TransportError`; loopback TCP only as the explicit `transport.tcp_debug` opt-in. Runner: `python -m assistant.adapters.fastapi`.
-- [ ] §12 step 6b — QML client and `adapters/qt/bridge.py`: chat and history, personas, expression image, memory inspection/deletion. The bridge must be strictly typed — slots and signals carry the validated Pydantic DTOs shared with the HTTP routes (ADR-023), not ad-hoc dicts.
+- [ ] §12 step 6b — QML client and `adapters/qt/bridge.py`: chat and history, personas, expression image, memory inspection/deletion. The bridge must be strictly typed — slots and signals carry the validated Pydantic DTOs shared with the HTTP routes (ADR-023), not ad-hoc dicts. Design: [QT_CLIENT.md](docs/architecture/QT_CLIENT.md) — `AssistantClient` (transport-independent, httpx over the Unix socket) → `QmlBridge` (QObject slots/signals) → `AppWindow` (window + IPC); QML side panel; client-side `themes.json`. Status: `AssistantClient`, `QmlBridge` and `app.py` are implemented and validated headless on NixOS (Qt 6.11.1) against a live socket, including the quit path; the remaining gaps — interactive validation, `themes.json` loading, message operations — are tracked in QT_CLIENT.md §19.
+- [ ] Backend follow-up required by the client — add `delete_message`, `edit_message` (user messages only), `regenerate` and `fork_chat` to the facade, DTOs and HTTP routes, purging/reindexing the affected turn embeddings (EC-11). The QML hooks exist but the actions stay disabled until these routes land (see [QT_CLIENT.md](docs/architecture/QT_CLIENT.md) §11).
 - [ ] §12 step 6c — facade head-pass (last): freeze `assistant.api`, finalize lifecycle, health and error semantics, verify the whole flow through Python, FastAPI and the UI.
 - [ ] Model/prompt experiments, Linux/NixOS verification and AI usage documentation.
+- [ ] Consider increasing the timeout in UI. The app doesnt respond for amount of generating requests. Though request and flow are doing just fine
+- [x] Investigate the cause that memories are not working across the chat: `remember_fact` was never advertised because `tools.enabled` was empty; `config.json.example` now lists it (`restart` the server so `config.json` takes effect).
+
+## RAG/memory hardening and performance (recorded, planned)
+
+Findings from the RAG/memory audit; **not implemented yet**. Decisions:
+[ADR-028](docs/DECISIONS.md) (two independent stores, orchestration-level
+consistency) and [EC-17](docs/EDGE_CASES.md) (contradicted memories);
+library-side items are detailed in
+[RAG_EDIT_PLAN.md](docs/architecture/RAG_EDIT_PLAN.md).
+
+Correctness (assistant side):
+- [ ] `Assistant.delete_memory`: delete the index chunk before the database row; a failed index delete must not leave a deleted fact that still resurfaces on recall (EC-11, ADR-028).
+- [ ] `Assistant._remember_fact`: write the database row before indexing; an index failure must leave a visible, re-indexable fact rather than an undeletable orphan chunk (ADR-028).
+- [ ] `Assistant.delete_persona`: purge the persona's index documents via `delete_where({"persona_id": ...})` (keeping the `__global__` scope) alongside the database cascade (EC-11/EC-14, ADR-028).
+- [ ] `Assistant.close()`: `self._retriever.aclose()` is called twice; call it once (B4).
+- [ ] Add `rag.score_threshold` and drop recall chunks below it (B5).
+- [ ] EC-17 Level 1: index an ISO 8601 `created_at` with each fact/turn, include date + provenance in the background items and instruct the model to show conflicts and ask (deferred: Level 2 write-time detection/superseding; rejected: Level 3 A/B answers).
+
+Speed (measured on the local path: Ollama embeddings + sqlite-vec):
+- [ ] Embed the query once per turn instead of three times (`recall_facts` scoped + global and `recall_dialogue` each embed the same query) (S2).
+- [ ] Move the blocking SQLite search/index calls off the event loop via `asyncio.to_thread` (needs `check_same_thread=False` + lock in the library store) (S1).
+- [ ] Reuse one `httpx.AsyncClient` in the library's Ollama embedding provider instead of creating one per call (S3).
+- [ ] Choose the selective-filter `k` with one indexed `SELECT COUNT(*)` instead of doubling up to ~12 KNN calls, keeping `search_filtered` as fallback (S4).
+- [ ] Optionally index the finished turn in a background task instead of awaiting it inside `/chat` (S5).
+- [ ] Library store hardening: WAL, `busy_timeout`, `check_same_thread=False`, `PRAGMA user_version` schema guard, single-transaction `StorageManager.add`, and an embedding-model/dimension mismatch guard (T2, T3, B6).
+- [ ] Wrap the assistant's `_migrate` `executescript` in an explicit transaction (T4; currently recoverable because the script is idempotent and `user_version` is set after it).
+
+Documentation/decision:
+- [x] Record ADR-028; update EC-17, MEMORY.md, RAG_EDIT_PLAN.md and this backlog.
 
 ## Deferred
 Streaming, Faster Whisper, centralized permissions, sandboxing, hot reload, distributed execution, advanced agents, Windows/macOS testing. Memory editing is desirable if time permits.
+
+Resolved: `tests/test_memory.py` no longer fails at collection — `assistant.memory.rag_adapter` exports `RagBackendSettings`, implements the retrieval-only adapter and the full suite passes without `--ignore`.
+
+Retriever status: `memory/rag_adapter.py` now implements the retrieval-only adapter (lazy import, validated `rag.provider_config`, typed `config_error`/`memory_index_error`/`invalid_request` mappings) and the suite passes against the installed library, including an end-to-end round trip. Remaining: `documentation-helper` is still absent from `pyproject.toml` — install it from its repository or run with `PYTHONPATH=../AI_documentation_helper/src` — and `GET /health` still cannot see a broken backend (the `top_k=0` probe returns before the library is touched).

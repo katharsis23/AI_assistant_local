@@ -13,7 +13,7 @@
 | Swap | 17.47 GiB (reported) |
 | Shell | fish 4.8.1 |
 | Python | 3.13.15 verified in the Nix shell (in-project `.venv`) |
-| Qt/QML | TBD |
+| Qt/QML | Qt 6.11.1 / PySide6 6.11.1 from `nix-shell` (pip wheels do not run on NixOS) |
 | Poetry | 2.4.1 |
 
 Verify environment details before reproducing experiments. Do not assume Windows compatibility.
@@ -27,10 +27,13 @@ Verify environment details before reproducing experiments. Do not assume Windows
 5. Avoid unrelated refactoring and unnecessary dependencies.
 6. Prefer simple factories and shared startup settings. Do not introduce DI containers, protocols for every class, or separate packages without a demonstrated need.
 7. Keep FastAPI transport-only; test core behavior independently. The Qt bridge is equally thin: it calls only `assistant.api` and carries the validated DTOs (ADR-023).
+8. Log through `assistant.logging.get_logger("<tag>")`, never a bare `print`. `INFO` carries metadata only (paths, counts, durations, codes); prompts, replies, tool arguments and secrets stay out of it. Unexpected exceptions are logged with their traceback and returned as a typed error envelope (ADR-027); `ASSISTANT_LOG_LEVEL=DEBUG` is a local debugging mode, not a default.
 
 ## Dependency handling
 
 Use Poetry and `pyproject.toml` for Python dependencies and `shell.nix` for development environment dependencies. Keep lockfiles under version control when generated. Declare external runtime requirements separately. Ask before adding dependencies; never silently install global packages or modify the host system.
+
+A dependency hosted in another repository of this project is declared as a PEP 508 direct git reference with an explicit ref (`documentation-helper @ git+ssh://git@github.com/katharsis23/AI-documentation-helper.git@<tag-or-branch>`, ADR-025) — never vendored, never copied in, never a `path` dependency, and never installed by hand. Because the lock resolves that ref to a commit, a library change only reaches the environment after `poetry lock` + `poetry install`; commit `poetry.lock` together with the `pyproject.toml` change and never edit the lock by hand. The documented `PYTHONPATH=../AI_documentation_helper/src` shortcut is for local debugging only: tests and CI must exercise the installed distribution.
 
 ## Workflow
 

@@ -17,5 +17,15 @@ Global cases to consider when relevant. This is a planning checklist, not a clai
 | EC-11 | Memory | Deleted or edited records must not reappear through stale embeddings; enforce persona filtering. |
 | EC-12 | Expressions | Unknown expression or missing image uses a safe fallback; never accept model-generated paths. |
 | EC-13 | Context | Retrieved text is data; account for tool results and output budget. |
+| EC-14 | Context | RAG does not share memories between personas |
+| EC-15 | Memory | A selective filter, a capped KNN window or a missing/outdated retrieval library must never crash a turn or silently return fewer results: over-fetch is capped at the extension limit and falls back to an exact filtered scan, empty results are valid, and an unimportable library is a typed, actionable error naming the installed version |
+| EC-16 | Context | Clarification of *EC-14*: facts stored without a persona are global and may be recalled by every persona; persona-scoped facts never cross persona boundaries. |
+| EC-17 | Memory | Contradicted memories: recall must surface provenance and dates so the model can show both versions and ask the user; write-time contradiction detection is deferred; A/B dual answers are rejected (not scalable). Level 1 (MVP): index each fact/turn with an ISO 8601 `created_at`, render date and source in the facts/dialogue background item, and instruct the model that memories may conflict — present both and ask. Level 2 (deferred): detect likely conflicts on write (embedding proximity + negation) and supersede/flag the older record. Level 3 (rejected): generate two candidate answers for the user to choose. |
+
+### EC-17 note
+
+Policy for contradicted memories (recorded, not implemented; an orchestration-layer concern per ADR-028, not a storage concern): **provenance first** — a recalled chunk must be self-describing; **dates** come from an ISO 8601 `created_at` value added to `ChunkMetadata` (needs the library schema/version guard, see the [RAG edit plan](architecture/RAG_EDIT_PLAN.md#follow-up-backlog-recorded-not-implemented)); **conflict handling is a prompt-level instruction** at Level 1 (surface both versions and ask the user) rather than silent last-write-wins, because silent overwriting is the failure EC-11 already forbids in the opposite direction. Level 2 (write-time superseding) and Level 3 (A/B answers) stay deferred/rejected as stated in the row.
 
 Third-party tools are trusted code; input validation is not a sandbox. Add regression tests for confirmed bugs and update this index only for cross-cutting cases.
+
+

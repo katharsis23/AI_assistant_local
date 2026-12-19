@@ -30,3 +30,9 @@ config.json
 .idea/
 .vscode/
 .DS_Store
+node_modules/
+
+# Tauri / frontend build output
+assistant-tauri/src-tauri/target/
+assistant-tauri/src-tauri/gen/
+assistant-tauri/dist/
