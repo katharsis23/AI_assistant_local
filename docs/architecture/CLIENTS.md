@@ -12,6 +12,7 @@ Every client exposes the same operations as the `Assistant` facade:
 | Client operation | HTTP route | Tauri command | Python |
 |---|---|---|---|
 | `health()` | `GET /health` | `health` | `ClientAdapter.health` |
+| `diagnostics()` | `GET /diagnostics` | `diagnostics` | `ClientAdapter.diagnostics` |
 | `chat(ChatRequest)` / `send(...)` | `POST /chat` | `chat` | `ClientAdapter.chat` |
 | `createChat(personaId)` | `POST /chats` | `create_chat` | `ClientAdapter.create_chat` |
 | `listChats()` | `GET /chats` | `list_chats` | `ClientAdapter.list_chats` |
@@ -25,8 +26,8 @@ Every client exposes the same operations as the `Assistant` facade:
 | `deleteMemory(id)` | `DELETE /memories/{id}` | `delete_memory` | `ClientAdapter.delete_memory` |
 
 **The DTOs are the shared vocabulary**, not only the method names: `Persona`,
-`Chat`, `StoredMessage`, `Message`, `ChatResult`, `MemoryEntry`, `HealthReport`
-and `ErrorResponse`. The Pydantic models in `src/assistant/models.py` are the
+`Chat`, `StoredMessage`, `Message`, `ChatResult`, `MemoryEntry`, `HealthReport`,
+`DiagnosticsReport`, `GenerationOptions` and `ErrorResponse`. The Pydantic models in `src/assistant/models.py` are the
 source of truth; `src/assistant/api/__init__.py` re-exports them, the TypeScript
 interface in `assistant-tauri/src/client.ts` mirrors them field for field, and
 the Rust commands pass the same JSON through without renaming. A view imports

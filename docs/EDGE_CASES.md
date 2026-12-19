@@ -6,7 +6,7 @@ Global cases to consider when relevant. This is a planning checklist, not a clai
 |---|---|---|
 | EC-01 | Configuration | Missing, malformed or unsupported configuration produces a clear error; no silent provider substitution. |
 | EC-02 | Providers | Unavailable endpoint, timeout, invalid response or unsupported capability is reported clearly. |
-| EC-03 | Context | Empty history or no relevant retrieval results must not crash the application. Context limits are respected: history is injected as the newest **completed** turns that fit, whole turns only (a tool call and its result never split, no orphan tool messages), restored to chronological order; the current query is mandatory and an oversized required context (persona + query over budget) is a typed `context_budget_exceeded` error, never a silent overflow (A3). |
+| EC-03 | Context | Empty history or no relevant retrieval results must not crash the application. Context limits are respected: history is injected as the newest **completed** turns that fit, whole turns only (a tool call and its result never split, no orphan tool messages), restored to chronological order; the current query is mandatory and an oversized required context (core rules + persona + query over budget) is a typed `context_budget_exceeded` error, never a silent overflow (A3). |
 | EC-04 | Tools | Unknown tool, invalid arguments or execution failure produces a structured failure. Bound repeated calls. |
 | EC-05 | Markdown | Reject paths outside the configured output location, including symlink escapes; avoid unintended overwrite. |
 | EC-06 | Audio (deferred) | Handle missing, unreadable, unsupported or empty audio and transcription failures. |

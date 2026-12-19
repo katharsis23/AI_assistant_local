@@ -18,8 +18,9 @@ Verify a complete chat flow and Markdown creation through UI/API, and verify the
 
 | Method and path | Facade call | Notes |
 |---|---|---|
-| `GET /` | — | Discovery document (name, version, `/docs`, `/health`); hidden from the schema. |
+| `GET /` | — | Discovery document (name, version, `/docs`, `/health`, `/diagnostics`); hidden from the schema. |
 | `GET /health` | `health()` | Always `200`; degradation is data in `llm_ok`/`database_ok`/`retriever_ok` plus `details`. |
+| `GET /diagnostics` | `diagnostics()` | `200` with the effective configuration (`DiagnosticsReport`, B2); secrets are never included (`api_key_configured` only). |
 | `POST /chat` | `chat(ChatRequest)` | `{persona_id, chat_id?, text}` in, `ChatResult` out (`chat_id`, stored message, expression, tool events, warnings). |
 | `POST /chats` | `create_chat(CreateChatRequest)` | `201` with the new chat. |
 | `GET /chats` | `list_chats()` | Newest first, as the provider returns them. |
