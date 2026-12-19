@@ -115,3 +115,30 @@ async def test_tool_loop_is_bounded_and_reported() -> None:
     assert result.warnings[0].startswith("Tool loop stopped after 2 iteration")
     assert "could not finish" in result.message.message.content
     await assistant.close()
+
+
+async def test_every_tool_loop_request_carries_the_configured_options() -> None:
+    settings = load_settings(
+        llm={
+            "provider": "ollama",
+            "model": "fake-model",
+            "options": {"temperature": 0.3, "top_p": 0.8, "max_tokens": 64},
+        }
+    )
+    llm = FakeLLMProvider(
+        script=[
+            LLMResponse(message=_tool_call()),
+            LLMResponse(message=Message(role=Role.assistant, content="done")),
+        ],
+        tool_calling=True,
+    )
+    assistant, _ = _assistant(llm, settings=settings)
+
+    await assistant.chat(ChatRequest(persona_id="p1", text="echo hi"))
+
+    assert len(llm.requests) == 2
+    for request in llm.requests:
+        assert request.options.temperature == 0.3
+        assert request.options.top_p == 0.8
+        assert request.options.max_tokens == 64
+    await assistant.close()

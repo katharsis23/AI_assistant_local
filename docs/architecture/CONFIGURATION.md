@@ -36,4 +36,16 @@ The index file is deliberately independent of `database.path`: rebuilding embedd
 
 The vendor endpoint is provider data, not shared configuration: `llm.url` was removed and Ollama's `url` now lives in `llm.provider_config`, next to `timeout_seconds` and `tool_calling`. That way a second adapter adds no field to `LLMSettings` and the shared schema stays free of vendor names (ADR-022).
 
+`llm.options` keys (`GenerationOptions`; the pipeline copies them into every request, A4):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `temperature` | `0.7` | Sampling temperature forwarded to the provider. |
+| `top_p` | `1.0` | Nucleus sampling threshold forwarded to the provider. |
+| `max_tokens` | `null` | Upper bound on the **reply** length; `null` leaves the provider default. It is not a context-window limit. Ollama receives it as `num_predict`, DeepSeek as `max_tokens`. |
+| `stop` | `[]` | Stop sequences; an empty list sends nothing. |
+| `available_expressions` | `{}` | Core-only field; it is never forwarded to a vendor adapter. |
+
+Options that are not modelled (seed, repetition penalties, structured/JSON output, streaming) are not sent. `llm.provider_config.context_window` is capability metadata only. See [PROVIDERS.md](PROVIDERS.md) for the exact payload mapping.
+
 LLM, DB and RAG ship in the default configuration. Disabling RAG explicitly is not supported: `RetrieverName` has a single member, and a failing retriever degrades a chat turn to a warning instead of removing memory from the pipeline (ADR-025). Keep secrets out of committed files and logs; document configuration precedence once file format is selected. Invalid provider names or settings must fail clearly.

@@ -23,6 +23,7 @@ from assistant.memory.service import MemoryService
 from assistant.models import (
     ChatRequest,
     ChatResult,
+    GenerationOptions,
     Message,
     Persona,
     Role,
@@ -97,6 +98,9 @@ class ChatPipeline:
         if expression_tool is not None:
             specs.append(_spec(expression_tool))
         llm_request = await self._context_builder.build(state, request.text, specs)
+        llm_request = llm_request.model_copy(
+            update={"options": self._generation_options()}
+        )
         response, tool_events, warnings, requested = await self._generate_with_tools(
             llm_request,
             chat_id,
@@ -138,6 +142,18 @@ class ChatPipeline:
         if not persona.expressions or not self._llm.capabilities.tool_calling:
             return None
         return SetExpressionTool(persona)
+
+    def _generation_options(self) -> GenerationOptions:
+        """Return this turn's effective options as a private copy (A4).
+
+        ``llm.options`` in the global settings is shared state: every request
+        gets its own deep copy, so neither a provider nor a later per-turn
+        adjustment can mutate ``Settings``. The option set is attached to the
+        request, so tool-loop calls (derived from that request) carry the same
+        effective values. ``available_expressions`` is a core concern and is
+        never forwarded to a vendor adapter.
+        """
+        return self._settings.llm.options.model_copy(deep=True)
 
     async def _generate_with_tools(
         self,

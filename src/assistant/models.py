@@ -13,6 +13,15 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+#: Internal memory scope for facts that are not persona-scoped (EC-16). The
+#: retrieval backend drops ``None`` tag values, so global facts need a concrete
+#: tag value; the public :class:`MemoryEntry` still keeps ``persona_id=None``.
+GLOBAL_PERSONA_SCOPE = "__global__"
+
+#: Persona ids reserved for internal memory scopes. Every create/update path
+#: rejects them, so a user persona can never claim the global scope (A5).
+RESERVED_PERSONA_IDS: frozenset[str] = frozenset({GLOBAL_PERSONA_SCOPE})
+
 
 class Role(StrEnum):
     """Chat message roles."""

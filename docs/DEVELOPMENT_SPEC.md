@@ -24,16 +24,17 @@ Labels: P0 — correctness/privacy; P1 — important improvement; P2 — evoluti
 
 ## 2. Roadmap
 
-| Version | Iterations | Outcome |
+| Version | Iterations | Outcome | Status |
 | --- | --- | --- |
-| v0.1.1 | A1–A5 | Local fixes and baseline |
-| v0.1.2 | A6, B1–B4 | Markdown Writer, guided generation and personas |
-| v0.2.0 | C1–C4 | Concurrency and failure correctness |
-| v0.2.1 | D1–D5 | Measurable optimization & before/after research report |
-| v0.3.0 | E1–E3 | Clean component boundaries |
-| v0.4.0 | F1–F4 | User profile and personalization policy |
-| v0.5.0 | G1–G4 | Smart context and memory |
-| v1.0.0 | H1–H3 | Release candidate, experiments, documentation |
+| v0.1.1 | A1–A5 | Local fixes and baseline | Done |
+| v0.1.2 | B1–B4 | guided generation and personas | TODO |
+| v0.1.3 | A6 |  Markdown Writer | TODO |
+| v0.2.0 | C1–C4 | Concurrency and failure correctness | TODO |
+| v0.2.1 | D1–D5 | Measurable optimization & before/after research report | TODO |
+| v0.3.0 | E1–E3 | Clean component boundaries | TODO |
+| v0.4.0 | F1–F4 | User profile and personalization policy | TODO |
+| v0.5.0 | G1–G4 | Smart context and memory | TODO |
+| v1.0.0 | H1–H3 | Release candidate, experiments, documentation | TODO |
 
 ## 3. v0.1.1 — Quick Fixes & Baseline
 

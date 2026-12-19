@@ -7,6 +7,7 @@ models. Errors are typed exceptions with stable codes.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from contextlib import AsyncExitStack
 
 from assistant.config.settings import Settings
 from assistant.core.context import (
@@ -21,6 +22,7 @@ from assistant.core.expression import ExpressionResolver
 from assistant.core.personas import default_persona
 from assistant.core.pipeline import ChatPipeline
 from assistant.llm.protocol import LLMProvider
+from assistant.logging import get_logger
 from assistant.memory.protocol import Retriever
 from assistant.memory.service import MemoryService
 from assistant.models import (
@@ -36,6 +38,8 @@ from assistant.persistence.controller import DatabaseController
 from assistant.persistence.protocol import DatabaseProvider
 from assistant.tools.api import Tool, ToolContext
 from assistant.tools.registry import ToolExecutor, ToolRegistry
+
+logger = get_logger("core")
 
 
 class Assistant:
@@ -54,6 +58,12 @@ class Assistant:
         self._llm = llm
         self._database = database  # We should use Controller instead of Provider directly. And bootstrap controller
         self._retriever = retriever
+        # The facade is the single owner of the three providers: the stack
+        # closes them in LIFO order (llm, retriever, database) exactly once.
+        self._exit_stack = AsyncExitStack()
+        self._exit_stack.push_async_callback(self._database.aclose)
+        self._exit_stack.push_async_callback(self._retriever.aclose)
+        self._exit_stack.push_async_callback(self._llm.aclose)
         self._controller = DatabaseController(database)
         self._memory = MemoryService(retriever, settings.rag)
         self._tool_registry = ToolRegistry()
@@ -90,9 +100,14 @@ class Assistant:
         store that cannot be opened (or was written by a newer build, EC-07)
         fails startup instead of surfacing later as a ``health()`` detail. Both
         steps are idempotent, so calling ``start()`` again is harmless.
+
+        The startup audit reports reserved persona ids found in stored data
+        (A5): those rows are left in place and only logged, never deleted.
         """
         await self._controller.init_schema()
         await self._controller.ensure_persona(default_persona())
+        for finding in await self._controller.audit_reserved_scopes():
+            logger.warning("scope audit: %s", finding)
 
     async def chat(self, request: ChatRequest) -> ChatResult:
         return await self._pipeline.run(request)
@@ -177,7 +192,12 @@ class Assistant:
         )
 
     async def close(self) -> None:
-        await self._llm.aclose()
-        await self._retriever.aclose()
-        await self._database.aclose()
-        await self._retriever.aclose()
+        """Close every owned provider once.
+
+        ``AsyncExitStack`` runs the registered closers (llm, retriever,
+        database) even when one of them fails, then drains them: a failing
+        closer never blocks the rest, a repeat call is a no-op, and a close
+        interrupted by cancellation still runs the remaining closers (the
+        interrupted one is not retried).
+        """
+        await self._exit_stack.aclose()

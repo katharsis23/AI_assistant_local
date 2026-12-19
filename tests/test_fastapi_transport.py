@@ -22,6 +22,7 @@ from assistant.config.settings import Settings, load_settings
 from assistant.core.personas import DEFAULT_PERSONA_ID
 from assistant.errors import ProviderTimeout
 from assistant.llm.protocol import LLMRequest, LLMResponse
+from assistant.models import GLOBAL_PERSONA_SCOPE
 from tests.fakes import FakeLLMProvider, InMemoryDatabase, InMemoryRetriever
 
 _STARTUP_TIMEOUT_SECONDS = 15.0
@@ -206,6 +207,24 @@ def test_a_persona_can_be_saved_and_read_back(tmp_path: Path) -> None:
     assert saved.status_code == 200
     assert fetched.json()["name"] == "Ada"
     assert deleted.status_code == 204
+
+
+def test_a_reserved_persona_id_is_rejected_over_http(tmp_path: Path) -> None:
+    reserved = GLOBAL_PERSONA_SCOPE
+    with _served(tmp_path) as path, _client(path) as client:
+        saved = client.put(
+            f"/personas/{reserved}", json={"id": reserved, "name": "Reserved"}
+        )
+        fetched = client.get(f"/personas/{reserved}")
+        stored = client.post(
+            "/memories", json={"text": "synthetic fact", "persona_id": reserved}
+        )
+
+    assert saved.status_code == 400
+    assert saved.json()["code"] == "invalid_request"
+    assert fetched.status_code == 404
+    assert stored.status_code == 400
+    assert stored.json()["code"] == "invalid_request"
 
 
 def test_memories_can_be_stored_and_listed(tmp_path: Path) -> None:

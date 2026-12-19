@@ -6,7 +6,7 @@ Global cases to consider when relevant. This is a planning checklist, not a clai
 |---|---|---|
 | EC-01 | Configuration | Missing, malformed or unsupported configuration produces a clear error; no silent provider substitution. |
 | EC-02 | Providers | Unavailable endpoint, timeout, invalid response or unsupported capability is reported clearly. |
-| EC-03 | Context | Empty history or no relevant retrieval results must not crash the application. Respect context limits. |
+| EC-03 | Context | Empty history or no relevant retrieval results must not crash the application. Context limits are respected: history is injected as the newest **completed** turns that fit, whole turns only (a tool call and its result never split, no orphan tool messages), restored to chronological order; the current query is mandatory and an oversized required context (persona + query over budget) is a typed `context_budget_exceeded` error, never a silent overflow (A3). |
 | EC-04 | Tools | Unknown tool, invalid arguments or execution failure produces a structured failure. Bound repeated calls. |
 | EC-05 | Markdown | Reject paths outside the configured output location, including symlink escapes; avoid unintended overwrite. |
 | EC-06 | Audio (deferred) | Handle missing, unreadable, unsupported or empty audio and transcription failures. |
@@ -21,6 +21,7 @@ Global cases to consider when relevant. This is a planning checklist, not a clai
 | EC-15 | Memory | A selective filter, a capped KNN window or a missing/outdated retrieval library must never crash a turn or silently return fewer results: over-fetch is capped at the extension limit and falls back to an exact filtered scan, empty results are valid, and an unimportable library is a typed, actionable error naming the installed version |
 | EC-16 | Context | Clarification of *EC-14*: facts stored without a persona are global and may be recalled by every persona; persona-scoped facts never cross persona boundaries. |
 | EC-17 | Memory | Contradicted memories: recall must surface provenance and dates so the model can show both versions and ask the user; write-time contradiction detection is deferred; A/B dual answers are rejected (not scalable). Level 1 (MVP): index each fact/turn with an ISO 8601 `created_at`, render date and source in the facts/dialogue background item, and instruct the model that memories may conflict — present both and ask. Level 2 (deferred): detect likely conflicts on write (embedding proximity + negation) and supersede/flag the older record. Level 3 (rejected): generate two candidate answers for the user to choose. |
+| EC-18 | Memory | Reserved persona ids: `__global__` is the internal scope for global facts, never a persona. Every persona and memory create/update path rejects it (`DatabaseController.save_persona`/`ensure_persona`/`save_memory_entry`, `MemoryService.remember_fact`, hence `PUT /personas/{id}` and `POST /memories`) with a typed `invalid_request`; records written before the rule are reported at startup (one `WARNING` per record) and left in place — never deleted silently (A5). |
 
 ### EC-17 note
 

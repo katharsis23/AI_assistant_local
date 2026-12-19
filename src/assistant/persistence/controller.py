@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from assistant.errors import InvalidRequest, NotFound
 from assistant.models import (
+    RESERVED_PERSONA_IDS,
     Chat,
     ChatState,
     MemoryEntry,
@@ -16,6 +17,15 @@ from assistant.models import (
     StoredMessage,
 )
 from assistant.persistence.protocol import DatabaseProvider
+
+
+def _reject_reserved_persona_id(persona_id: str | None, *, subject: str) -> None:
+    """Refuse a persona id that belongs to an internal memory scope (A5)."""
+    if persona_id is not None and persona_id in RESERVED_PERSONA_IDS:
+        raise InvalidRequest(
+            f"{subject} cannot use the reserved persona id {persona_id!r}; it is "
+            "reserved for internal memory scopes."
+        )
 
 
 class DatabaseController:
@@ -76,6 +86,7 @@ class DatabaseController:
         return await self._provider.list_personas()
 
     async def save_persona(self, persona: Persona) -> Persona:
+        _reject_reserved_persona_id(persona.id, subject="A persona")
         return await self._provider.upsert_persona(persona)
 
     async def ensure_persona(self, persona: Persona) -> Persona:
@@ -85,6 +96,7 @@ class DatabaseController:
         untouched, so a user edit survives every restart (EC-08) and two
         parallel starts cannot duplicate it (``id`` is the primary key).
         """
+        _reject_reserved_persona_id(persona.id, subject="A persona")
         existing = await self._provider.get_persona(persona.id)
         if existing is not None:
             return existing
@@ -99,7 +111,32 @@ class DatabaseController:
         return await self._provider.list_memory_entries(persona_id)
 
     async def save_memory_entry(self, entry: MemoryEntry) -> MemoryEntry:
+        _reject_reserved_persona_id(entry.persona_id, subject="A memory entry")
         return await self._provider.upsert_memory_entry(entry)
 
     async def delete_memory_entry(self, memory_id: str) -> None:
         await self._provider.delete_memory_entry(memory_id)
+
+    async def audit_reserved_scopes(self) -> list[str]:
+        """Report stored records that use a reserved persona id (A5).
+
+        Rows written before reserved ids were rejected are never deleted here:
+        the caller gets one finding per offending record to warn the operator,
+        and the explicit choice (rename or delete) stays with the user. No
+        record content is included, only ids.
+        """
+        findings: list[str] = []
+        for persona in await self._provider.list_personas():
+            if persona.id in RESERVED_PERSONA_IDS:
+                findings.append(
+                    f"persona id {persona.id!r} is reserved for internal memory "
+                    "scopes; the stored persona was left in place"
+                )
+        for entry in await self._provider.list_memory_entries():
+            if entry.persona_id in RESERVED_PERSONA_IDS:
+                findings.append(
+                    f"memory entry {entry.id!r} is scoped to the reserved "
+                    f"persona id {entry.persona_id!r}; the stored entry was left "
+                    "in place"
+                )
+        return findings
