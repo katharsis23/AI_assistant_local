@@ -1,6 +1,6 @@
 [project]
 name = "ai-framework-assistant"
-version = "0.1.0"
+version = "0.1.1-alpha.0"
 description = "Modular, configuration-driven personalized AI assistant (typed core + FastAPI transport)."
 authors = [{ name = "katharsis23" }]
 readme = "README.md"

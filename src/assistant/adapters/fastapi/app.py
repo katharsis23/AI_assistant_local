@@ -38,7 +38,7 @@ logger = get_logger("server")
 AssistantFactory = Callable[[], Awaitable[Assistant]]
 
 API_TITLE = "AI Framework Assistant"
-API_VERSION = "0.1.0"
+API_VERSION = "0.1.1-alpha.0"
 
 
 def create_app(
