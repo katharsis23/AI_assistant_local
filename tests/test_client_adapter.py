@@ -24,6 +24,7 @@ from assistant.api import (
     Chat,
     ChatRequest,
     ChatResult,
+    DiagnosticsReport,
     HealthReport,
     Persona,
     StoredMessage,
@@ -113,6 +114,22 @@ async def test_health_returns_a_report(tmp_path: Path) -> None:
     assert report.llm_ok is True
     assert report.database_ok is True
     assert report.retriever_ok is True
+
+
+async def test_diagnostics_returns_the_effective_configuration(tmp_path: Path) -> None:
+    with _served(tmp_path) as path:
+        async with _client(path) as client:
+            report = await client.diagnostics()
+
+    assert isinstance(report, DiagnosticsReport)
+    assert report.llm_provider == "ollama"
+    assert report.api_key_configured is False
+    assert report.max_output_tokens == report.reserved_output_tokens
+    assert report.context_budget_tokens > report.reserved_output_tokens
+    assert report.room_tokens == (
+        report.context_budget_tokens - report.reserved_output_tokens
+    )
+    assert '"api_key"' not in report.model_dump_json()
 
 
 async def test_chat_round_trip_returns_typed_dtos(tmp_path: Path) -> None:

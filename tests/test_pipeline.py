@@ -210,14 +210,16 @@ async def test_the_pipeline_forwards_the_configured_generation_options() -> None
 
 
 async def test_the_pipeline_forwards_the_default_generation_options() -> None:
-    assistant, llm, _ = await _plain_assistant()
+    assistant, llm, settings = await _plain_assistant()
 
     await assistant.chat(ChatRequest(persona_id="p1", text="Hello"))
 
     options = llm.requests[0].options
     assert options.temperature == 0.7
     assert options.top_p == 1.0
-    assert options.max_tokens is None
+    # B2: an unset max_tokens defaults to the output reserve, so the answer cap
+    # and the context budget stay aligned.
+    assert options.max_tokens == settings.context.reserved_output_tokens
     assert options.stop == []
     await assistant.close()
 

@@ -1,6 +1,6 @@
 // Browser-only preview realisation of ``AssistantClient`` (no Tauri runtime).
 // It keeps the same DTOs as the backend so views never branch on the client.
-import { blankPersona, type AssistantClient, type Chat, type ChatResult, type HealthReport, type MemoryEntry, type Message, type Persona, type StoredMessage } from './client';
+import { blankPersona, type AssistantClient, type Chat, type ChatResult, type DiagnosticsReport, type HealthReport, type MemoryEntry, type Message, type Persona, type StoredMessage } from './client';
 
 const now = () => new Date().toISOString();
 const stored = (chat_id: string, role: Message['role'], content: string): StoredMessage => ({ id: crypto.randomUUID(), chat_id, message: { role, content, tool_calls: [], tool_call_id: null }, created_at: now() });
@@ -18,6 +18,9 @@ export class MockClient implements AssistantClient {
 
   async health(): Promise<HealthReport> {
     return { llm_ok: true, database_ok: true, retriever_ok: true, details: {} };
+  }
+  async diagnostics(): Promise<DiagnosticsReport> {
+    return { llm_provider: 'mock', llm_model: 'mock-model', api_key_configured: false, tool_calling: false, structured_output: false, context_window: null, options: { temperature: 0.7, top_p: 1.0, max_tokens: 2048, stop: [], available_expressions: {} }, max_output_tokens: 2048, context_budget_tokens: 8192, reserved_output_tokens: 2048, room_tokens: 6144, history_limit: 20, database_provider: 'mock', retriever: 'mock', rag_top_k: 5, few_shot_examples: true };
   }
   async listChats(): Promise<Chat[]> { return [...this.chats]; }
   async createChat(personaId: string): Promise<Chat> {

@@ -13,16 +13,19 @@ from assistant.config.settings import Settings
 from assistant.core.context import (
     BasePromptSource,
     ContextBuilder,
+    ContextSource,
     DialogueMemorySource,
     FactsSource,
+    FewShotSource,
     HistorySource,
     PersonaSource,
     TokenEstimator,
 )
 from assistant.core.expression import ExpressionResolver
+from assistant.core.parameters import effective_budget, effective_options
 from assistant.core.personas import default_persona
 from assistant.core.pipeline import ChatPipeline
-from assistant.llm.protocol import LLMProvider
+from assistant.llm.protocol import LLMCapabilities, LLMProvider
 from assistant.logging import get_logger
 from assistant.memory.protocol import Retriever
 from assistant.memory.service import MemoryService
@@ -30,6 +33,7 @@ from assistant.models import (
     Chat,
     ChatRequest,
     ChatResult,
+    DiagnosticsReport,
     HealthReport,
     MemoryEntry,
     Persona,
@@ -71,17 +75,33 @@ class Assistant:
         self._tool_registry.register_all(tools)
         self._tool_executor = ToolExecutor(self._tool_registry)
         self._expression = ExpressionResolver()
-        self._context = ContextBuilder(
-            sources=[
-                BasePromptSource(),
-                PersonaSource(),
+        # A provider may declare a smaller context window than the configured
+        # budget; the smaller one wins and a window without room for context
+        # fails here instead of on every turn (B2).
+        try:
+            context_window = llm.capabilities.context_window
+        except Exception:  # provider failure is data (EC-02)
+            context_window = None
+        self._budget = effective_budget(
+            context_budget_tokens=settings.context.context_budget_tokens,
+            reserved_output_tokens=settings.context.reserved_output_tokens,
+            context_window=context_window,
+        )
+        sources: list[ContextSource] = [BasePromptSource(), PersonaSource()]
+        if settings.prompt.few_shot_examples:
+            sources.append(FewShotSource())
+        sources.extend(
+            [
                 FactsSource(self._memory),
                 HistorySource(),
                 DialogueMemorySource(self._memory),
-            ],
+            ]
+        )
+        self._context = ContextBuilder(
+            sources=sources,
             estimator=TokenEstimator(),
-            budget_tokens=settings.context.context_budget_tokens,
-            reserved_output_tokens=settings.context.reserved_output_tokens,
+            budget_tokens=self._budget.context_budget_tokens,
+            reserved_output_tokens=self._budget.reserved_output_tokens,
         )
         self._pipeline = ChatPipeline(
             controller=self._controller,
@@ -93,6 +113,7 @@ class Assistant:
             tool_context=self._tool_context,
             expression_resolver=self._expression,
             settings=settings,
+            budget=self._budget,
         )
 
     async def start(self) -> None:
@@ -161,6 +182,46 @@ class Assistant:
     async def delete_memory(self, memory_id: str) -> None:
         await self._controller.delete_memory_entry(memory_id)
         await self._memory.delete_memory(memory_id)
+
+    def diagnostics(self) -> DiagnosticsReport:
+        """Return the effective configuration without any secret values (B2).
+
+        Shows what a request actually uses: the context budget capped by a
+        declared provider ``context_window``, the effective generation options
+        with ``max_tokens`` aligned to the reserve, and the prompt switches. The
+        API key appears only as ``api_key_configured``; provider config and
+        credentials are never serialised.
+        """
+        try:
+            capabilities = self._llm.capabilities
+        except Exception:  # provider failure is data (EC-02)
+            capabilities = LLMCapabilities()
+        options = effective_options(
+            self._settings.llm.options,
+            reserved_output_tokens=self._budget.reserved_output_tokens,
+        )
+        return DiagnosticsReport(
+            llm_provider=self._settings.llm.provider,
+            llm_model=self._settings.llm.model,
+            api_key_configured=self._settings.llm.api_key is not None,
+            tool_calling=capabilities.tool_calling,
+            structured_output=capabilities.structured_output,
+            context_window=capabilities.context_window,
+            options=options,
+            max_output_tokens=(
+                options.max_tokens
+                if options.max_tokens is not None
+                else self._budget.reserved_output_tokens
+            ),
+            context_budget_tokens=self._budget.context_budget_tokens,
+            reserved_output_tokens=self._budget.reserved_output_tokens,
+            room_tokens=self._budget.room_tokens,
+            history_limit=self._settings.context.history_limit,
+            database_provider=self._settings.database.provider,
+            retriever=self._settings.rag.retriever,
+            rag_top_k=self._settings.rag.top_k,
+            few_shot_examples=self._settings.prompt.few_shot_examples,
+        )
 
     async def health(self) -> HealthReport:
         details: dict[str, str] = {}

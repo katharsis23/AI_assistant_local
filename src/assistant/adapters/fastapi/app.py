@@ -129,6 +129,7 @@ def create_app(
             "version": API_VERSION,
             "docs": "/docs",
             "health": "/health",
+            "diagnostics": "/diagnostics",
         }
 
     return app

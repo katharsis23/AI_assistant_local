@@ -2,7 +2,7 @@
 // HTTP over the backend's Unix socket in Rust. Browser fetch cannot reach a
 // UDS, so the transport stays behind these commands (ADR-023/ADR-026).
 import { invoke } from '@tauri-apps/api/core';
-import { BackendError, type AssistantClient, type Chat, type ChatResult, type HealthReport, type MemoryEntry, type Persona, type StoredMessage } from './client';
+import { BackendError, type AssistantClient, type Chat, type ChatResult, type DiagnosticsReport, type HealthReport, type MemoryEntry, type Persona, type StoredMessage } from './client';
 
 // A failed command rejects with the backend's {code, message} envelope; keep it
 // typed so views can show ``code`` and the message without parsing strings.
@@ -31,6 +31,7 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 
 export class TauriClient implements AssistantClient {
   health(): Promise<HealthReport> { return call<HealthReport>('health'); }
+  diagnostics(): Promise<DiagnosticsReport> { return call<DiagnosticsReport>('diagnostics'); }
   listChats(): Promise<Chat[]> { return call<Chat[]>('list_chats'); }
   createChat(personaId: string): Promise<Chat> { return call<Chat>('create_chat', { personaId }); }
   deleteChat(id: string): Promise<void> { return call<void>('delete_chat', { chatId: id }); }

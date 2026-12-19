@@ -12,6 +12,8 @@ export interface ToolEvent { tool_name: string; ok: boolean; summary: string }
 export interface ChatResult { chat_id: string; message: StoredMessage; expression: ExpressionEvent | null; tool_events: ToolEvent[]; warnings: string[] }
 export interface MemoryEntry { id: string; persona_id: string | null; text: string; created_at: string }
 export interface HealthReport { llm_ok: boolean; database_ok: boolean; retriever_ok: boolean; details: Record<string, string> }
+export interface GenerationOptions { temperature: number; top_p: number; max_tokens: number | null; stop: string[]; available_expressions: Record<string, string> | null }
+export interface DiagnosticsReport { llm_provider: string; llm_model: string; api_key_configured: boolean; tool_calling: boolean; structured_output: boolean; context_window: number | null; options: GenerationOptions; max_output_tokens: number; context_budget_tokens: number; reserved_output_tokens: number; room_tokens: number; history_limit: number; database_provider: string; retriever: string; rag_top_k: number; few_shot_examples: boolean }
 export interface ChatRequest { chat_id?: string | null; persona_id: string; text: string }
 
 // Stable error codes travel in the shared {code, message} envelope; a failed
@@ -29,6 +31,7 @@ export class BackendError extends Error {
 // facade; realisations (Tauri, mock) implement it and views depend on it only.
 export interface AssistantClient {
   health(): Promise<HealthReport>;
+  diagnostics(): Promise<DiagnosticsReport>;
   listChats(): Promise<Chat[]>;
   createChat(personaId: string): Promise<Chat>;
   deleteChat(id: string): Promise<void>;

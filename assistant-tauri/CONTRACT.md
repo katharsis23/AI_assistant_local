@@ -17,6 +17,7 @@ code (ADR-026).
 | AssistantClient | HTTP | Tauri command |
 |---|---|---|
 | `health()` | `GET /health` | `health` |
+| `diagnostics()` | `GET /diagnostics` | `diagnostics` |
 | `listChats()` | `GET /chats` | `list_chats` |
 | `createChat(personaId)` | `POST /chats` | `create_chat` |
 | `deleteChat(id)` | `DELETE /chats/{id}` | `delete_chat` |

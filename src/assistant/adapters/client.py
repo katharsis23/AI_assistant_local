@@ -27,6 +27,7 @@ from assistant.api import (
     ChatRequest,
     ChatResult,
     ConfigError,
+    DiagnosticsReport,
     HealthReport,
     InvalidProviderResponse,
     InvalidRequest,
@@ -70,6 +71,8 @@ class AssistantClient(Protocol):
     """
 
     async def health(self) -> HealthReport: ...
+
+    async def diagnostics(self) -> DiagnosticsReport: ...
 
     async def chat(self, request: ChatRequest) -> ChatResult: ...
 
@@ -169,6 +172,10 @@ class ClientAdapter:
 
     async def health(self) -> HealthReport:
         return HealthReport.model_validate((await self._send("GET", "/health")).json())
+
+    async def diagnostics(self) -> DiagnosticsReport:
+        response = await self._send("GET", "/diagnostics")
+        return DiagnosticsReport.model_validate(response.json())
 
     async def chat(self, request: ChatRequest) -> ChatResult:
         response = await self._send(

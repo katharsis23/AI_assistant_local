@@ -16,6 +16,7 @@ from time import perf_counter
 from assistant.config.settings import Settings
 from assistant.core.context import ContextBuilder
 from assistant.core.expression import ExpressionResolver
+from assistant.core.parameters import EffectiveBudget, effective_options
 from assistant.errors import InvalidRequest
 from assistant.llm.protocol import LLMProvider, LLMRequest, LLMResponse
 from assistant.logging import get_logger
@@ -53,6 +54,7 @@ class ChatPipeline:
         tool_context: Callable[[str | None], ToolContext],
         expression_resolver: ExpressionResolver,
         settings: Settings,
+        budget: EffectiveBudget,
     ) -> None:
         self._controller = controller
         self._memory = memory
@@ -63,6 +65,7 @@ class ChatPipeline:
         self._tool_context = tool_context
         self._expression_resolver = expression_resolver
         self._settings = settings
+        self._budget = budget
 
     async def run(self, request: ChatRequest) -> ChatResult:
         started = perf_counter()
@@ -144,16 +147,21 @@ class ChatPipeline:
         return SetExpressionTool(persona)
 
     def _generation_options(self) -> GenerationOptions:
-        """Return this turn's effective options as a private copy (A4).
+        """Return this turn's effective options as a private copy (A4, B2).
 
         ``llm.options`` in the global settings is shared state: every request
         gets its own deep copy, so neither a provider nor a later per-turn
-        adjustment can mutate ``Settings``. The option set is attached to the
-        request, so tool-loop calls (derived from that request) carry the same
-        effective values. ``available_expressions`` is a core concern and is
-        never forwarded to a vendor adapter.
+        adjustment can mutate ``Settings``. The effective copy caps
+        ``max_tokens`` by the output reserve (``effective_options``), so the
+        answer cap and the context budget stay aligned. The option set is
+        attached to the request, so tool-loop calls (derived from that request)
+        carry the same effective values. ``available_expressions`` is a core
+        concern and is never forwarded to a vendor adapter.
         """
-        return self._settings.llm.options.model_copy(deep=True)
+        return effective_options(
+            self._settings.llm.options,
+            reserved_output_tokens=self._budget.reserved_output_tokens,
+        )
 
     async def _generate_with_tools(
         self,

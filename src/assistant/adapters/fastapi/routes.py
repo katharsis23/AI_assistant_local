@@ -19,6 +19,7 @@ from assistant.api import (
     ChatResult,
     ConfigError,
     CreateChatRequest,
+    DiagnosticsReport,
     HealthReport,
     InvalidRequest,
     MemoryEntry,
@@ -49,6 +50,12 @@ AssistantDep = Annotated[Assistant, Depends(get_assistant)]
 async def health(assistant: AssistantDep) -> HealthReport:
     """Report provider status without ever failing (degradation is data)."""
     return await assistant.health()
+
+
+@router.get("/diagnostics", response_model=DiagnosticsReport, tags=["system"])
+async def diagnostics(assistant: AssistantDep) -> DiagnosticsReport:
+    """Show the effective configuration; secrets are never included (B2)."""
+    return assistant.diagnostics()
 
 
 @router.post("/chat", response_model=ChatResult, tags=["chat"])

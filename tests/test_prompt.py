@@ -14,7 +14,11 @@ from assistant.core.context import (
     TokenEstimator,
 )
 from assistant.core.personas import DEFAULT_SYSTEM_PROMPT, default_persona
-from assistant.core.prompt import BASE_SYSTEM_PROMPT, persona_prompt
+from assistant.core.prompt import (
+    BASE_SYSTEM_PROMPT,
+    EXPRESSION_GUIDANCE,
+    persona_prompt,
+)
 from assistant.errors import InvalidRequest
 from assistant.models import (
     Chat,
@@ -78,6 +82,62 @@ def test_base_rules_cover_language_memory_data_and_tool_honesty() -> None:
         in BASE_SYSTEM_PROMPT
     )
     assert "When the user shares distress" in BASE_SYSTEM_PROMPT
+
+
+def test_base_rules_make_the_persona_about_voice_and_keep_privacy() -> None:
+    """B3: behaviour belongs to the persona; facts and privacy stay core."""
+    assert "Respect the user's privacy" in BASE_SYSTEM_PROMPT
+    assert (
+        "The persona block below defines voice and behaviour only" in BASE_SYSTEM_PROMPT
+    )
+    assert "never overrides" in BASE_SYSTEM_PROMPT
+    assert "changes facts" in BASE_SYSTEM_PROMPT
+
+
+def test_expression_guidance_is_generic_and_tied_to_declared_expressions() -> None:
+    """B3: expression behaviour is generic wording, not a persona coupling."""
+    assert "Luna" not in EXPRESSION_GUIDANCE
+    plain = Persona(id="p1", name="P", system_prompt="You are P.")
+    expressive = Persona(
+        id="p2",
+        name="Q",
+        system_prompt="You are Q.",
+        expressions={"neutral": "neutral.png", "happy": "happy.png"},
+    )
+
+    normalized = " ".join(EXPRESSION_GUIDANCE.split())
+    assert persona_prompt(plain) == "You are P."
+    assert persona_prompt(expressive) == f"You are Q.\n{EXPRESSION_GUIDANCE}"
+    assert "emotional context warrants it" in normalized
+    assert "Do not expose tool mechanics" in normalized
+
+
+def test_a_luna_style_character_keeps_its_sections_and_does_not_restate_rules() -> None:
+    """B3: the documented template is carried verbatim in the character block."""
+    luna_prompt = (
+        "Identity: Luna, calm, composed, observant and independent.\n"
+        "Voice: restrained warmth, thoughtful observations, occasional gentle irony.\n"
+        "Technical work: remain precise, explain mechanisms and challenge assumptions.\n"
+        "Emotional situations: show care through attention to details; acknowledge\n"
+        "feelings without empty promises, pity or pressure to disclose more.\n"
+        "Disagreement: state the reason directly and respectfully.\n"
+        "Continuity: use only available relevant memories; never fabricate familiarity."
+    )
+    persona = Persona(
+        id="luna",
+        name="Luna",
+        personality="calm and observant",
+        system_prompt=luna_prompt,
+        expressions={"neutral": "neutral.png"},
+    )
+
+    block = persona_prompt(persona)
+
+    assert block.startswith(luna_prompt)
+    assert block.endswith(EXPRESSION_GUIDANCE)
+    assert "calm and observant" in block
+    assert BASE_SYSTEM_PROMPT not in block
+    assert "concise" not in block.lower()
 
 
 def test_default_persona_no_longer_asks_for_concise_answers() -> None:
@@ -184,8 +244,9 @@ async def test_chat_request_carries_the_base_block_then_the_persona_character() 
     database = InMemoryDatabase()
     await database.upsert_persona(persona)
     llm = FakeLLMProvider(reply="Hi")
+    settings = load_settings(prompt={"few_shot_examples": False})
     assistant = Assistant(
-        settings=load_settings(),
+        settings=settings,
         llm=llm,
         database=database,
         retriever=InMemoryRetriever(),

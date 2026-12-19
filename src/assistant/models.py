@@ -52,9 +52,18 @@ class Message(BaseModel):
 
 
 class GenerationOptions(BaseModel):
-    temperature: float = 0.7
-    top_p: float = 1.0
-    max_tokens: int | None = None
+    """Validated sampling parameters (B2); ``settings.llm.options`` holds one.
+
+    Bounds reject a nonsensical configuration at startup instead of letting a
+    provider fail mid-turn: ``temperature`` 0.0-2.0 (0.4-0.7 suits analytical
+    work, 0.7-0.9 conversational replies), ``top_p`` 0.0-1.0 and a positive
+    ``max_tokens``. ``max_tokens=None`` means "use the context reserve": the
+    pipeline caps the effective value by ``context.reserved_output_tokens``.
+    """
+
+    temperature: float = Field(default=0.7, ge=0.0, le=2.0)
+    top_p: float = Field(default=1.0, ge=0.0, le=1.0)
+    max_tokens: int | None = Field(default=None, ge=1)
     stop: list[str] = Field(default_factory=list)
     available_expressions: dict[str, str] | None = Field(default_factory=dict)
 
@@ -159,3 +168,31 @@ class HealthReport(BaseModel):
     database_ok: bool = False
     retriever_ok: bool = False
     details: dict[str, str] = Field(default_factory=dict)
+
+
+class DiagnosticsReport(BaseModel):
+    """Effective configuration for diagnostics (B2); never carries secrets.
+
+    The values a request actually uses: the context budget capped by a declared
+    provider ``context_window``, the effective generation options with
+    ``max_tokens`` aligned to the reserve, and the prompt switches. The API key
+    is reported only as ``api_key_configured``; provider config and credentials
+    are never serialised.
+    """
+
+    llm_provider: str
+    llm_model: str
+    api_key_configured: bool = False
+    tool_calling: bool = False
+    structured_output: bool = False
+    context_window: int | None = None
+    options: GenerationOptions = Field(default_factory=GenerationOptions)
+    max_output_tokens: int = 0
+    context_budget_tokens: int = 0
+    reserved_output_tokens: int = 0
+    room_tokens: int = 0
+    history_limit: int = 0
+    database_provider: str = ""
+    retriever: str = ""
+    rag_top_k: int = 0
+    few_shot_examples: bool = True

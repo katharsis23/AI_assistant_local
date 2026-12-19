@@ -3,11 +3,13 @@
 ``ContextSource`` is the extension seam for new context content
 (``CLASS_DIAGRAM.md`` §3 and §9). The system prompt is two ordered,
 non-droppable blocks: core rules (``BasePromptSource``, priority 110) and the
-persona character (``PersonaSource``, priority 100). Retrieved material is
-data, never instructions (EC-13). The budget reserves room for the answer,
-selects the newest completed history turns first and keeps them whole (A3),
-and raises a typed error instead of silently overflowing when the required
-content (base rules, persona and the current query) does not fit.
+persona character (``PersonaSource``, priority 100). The few-shot style
+examples (``FewShotSource``, priority 70, B4) are a droppable core block.
+Retrieved material is data, never instructions (EC-13). The budget reserves
+room for the answer, selects the newest completed history turns first and
+keeps them whole (A3), and raises a typed error instead of silently overflowing
+when the required content (base rules, persona and the current query) does not
+fit.
 """
 
 from __future__ import annotations
@@ -18,7 +20,7 @@ from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel
 
-from assistant.core.prompt import BASE_SYSTEM_PROMPT, persona_prompt
+from assistant.core.prompt import BASE_SYSTEM_PROMPT, FEW_SHOT_EXAMPLES, persona_prompt
 from assistant.errors import InvalidRequest
 from assistant.llm.protocol import LLMRequest
 from assistant.memory.service import MemoryService
@@ -109,6 +111,29 @@ class PersonaSource:
                 message=Message(role=Role.system, content=text),
                 priority=self.priority,
                 droppable=False,
+            )
+        ]
+
+
+class FewShotSource:
+    """Injects the core few-shot style examples (B4, droppable).
+
+    The examples are illustrations, never memories or facts about the user, and
+    they are an enhancement rather than policy: the block stays droppable and
+    sits below recalled facts (80) and above history (50), so a tight budget
+    keeps relevant memory and drops the examples before the conversation turns.
+    Composition decides whether the source is present at all through
+    ``settings.prompt.few_shot_examples`` (A/B comparison).
+    """
+
+    name = "few_shot"
+    priority = 70
+
+    async def collect(self, state: ChatState, user_text: str) -> list[ContextItem]:
+        return [
+            ContextItem(
+                message=Message(role=Role.system, content=FEW_SHOT_EXAMPLES),
+                priority=self.priority,
             )
         ]
 
@@ -258,8 +283,9 @@ class ContextBuilder:
             if not item.droppable:
                 used += self._estimator.estimate(item.message.content)
         if used > budget:
-            # The required content (persona and the current query) never
-            # silently overflows the budget: the caller gets a typed error.
+            # The required content (base rules, persona character and the
+            # current query) never silently overflows the budget: the caller
+            # gets a typed error.
             raise InvalidRequest(
                 f"The required context needs {used} tokens but the budget allows "
                 f"{budget}; shorten the message or raise the context budget.",

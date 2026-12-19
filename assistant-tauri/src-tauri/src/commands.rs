@@ -16,6 +16,11 @@ pub async fn health() -> Result<Value, ApiError> {
 }
 
 #[command(rename_all = "camelCase")]
+pub async fn diagnostics() -> Result<Value, ApiError> {
+    request("GET", "/diagnostics", None).await
+}
+
+#[command(rename_all = "camelCase")]
 pub async fn list_chats() -> Result<Value, ApiError> {
     request("GET", "/chats", None).await
 }
