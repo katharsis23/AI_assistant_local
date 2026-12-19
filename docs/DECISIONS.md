@@ -92,6 +92,8 @@ Decision: keep the two independent stores. Every cross-store operation follows a
 
 A specific retriever may later opt into the assistant's transaction through a narrow hook behind the `Retriever` protocol; that is a provider-specific optimisation and never changes the contract or the two-store default.
 
+A5 scope-isolation note (implemented): `__global__` is an internal memory scope, never a persona. `RESERVED_PERSONA_IDS` (`assistant/models.py`) is rejected with `InvalidRequest` by `DatabaseController.save_persona`, `ensure_persona` and `save_memory_entry`, and by `MemoryService.remember_fact` before anything is indexed, so no create/update path (Python facade, FastAPI routes) can let a persona claim the global scope; `Assistant.start()` audits stored records through `DatabaseController.audit_reserved_scopes` and logs one warning per legacy row without deleting it. Replacing the sentinel with typed `scope` metadata stays C3. Tests: `tests/test_scope_isolation.py`, `tests/test_fastapi_transport.py`.
+
 Consequences: consistency is eventual-but-correct through compensation; the retriever stays fully swappable; the ordering rules live in the `Assistant` facade / `MemoryService`, not in providers. Library-side storage hardening surfaced by the same audit (WAL, `busy_timeout`, `check_same_thread=False`, a schema version and the embedding-model/dimension guard) is recorded in the [RAG edit plan](architecture/RAG_EDIT_PLAN.md#follow-up-backlog-recorded-not-implemented) and `TODO.md`. Verification is pending: the ordering fixes and regression tests are tracked in `TODO.md`.
 
 ### ADR-016 note

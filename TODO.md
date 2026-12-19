@@ -21,6 +21,14 @@ Unchecked items are planned, not implementation claims.
 - [x] Adopt the branch model `feature/<slug>` → `dev` → `main`, the commit labels (`feature`, `fix`, `tests`, `docs`, `release`) and the `commit-msg` check (`docs/WORKFLOW.md`).
 - [ ] Tag the first release (`v0.1.0`) once `dev` is merged into `main`, and enable the `commit-msg` hook in each clone from the Nix environment (`nix-shell --run "pre-commit install --hook-type commit-msg"`).
 
+## v0.1.1 quick fixes (`DEVELOPMENT_SPEC.md` A1–A5)
+
+- [x] A1 — reproducible baseline: `scripts/benchmark_baseline.py` (protocol `a1-baseline-v1`, synthetic corpus and query set, offline fakes plus live Ollama/RAG, p50/p95, embedding call counts, RAM, full `pytest` output); results recorded in [docs/RESEARCH.md](docs/RESEARCH.md#a1-baseline-protocol-a1-baseline-v1-19122026).
+- [ ] A2 — lifecycle: remove the duplicate `retriever.aclose()` in `Assistant.close()`, close resources independently and clean up partially created resources on startup failure.
+- [ ] A3 — most recent history: newest completed turns first, tool call and result as an indivisible group, the current query always included, explicit truncation/error over budget.
+- [ ] A4 — `GenerationOptions`: pass effective options into every `LLMRequest` (including tool-loop calls) without mutating `Settings`.
+- [x] A5 — scope isolation: reserved persona id `__global__` is rejected on all create/update paths (`DatabaseController`, `MemoryService.remember_fact`, HTTP 400) and legacy rows are audited at startup without deletion (EC-18, ADR-028 note, `tests/test_scope_isolation.py`).
+
 ## Implementation order (bottom-up; the facade is finished last)
 
 `CLASS_DIAGRAM.md` §12 defines the stub order; this list tracks it. Leaves come first — providers, storage, retrieval — then the pipeline, then transport and UI, and the `Assistant` facade surface is finalized last: it only delegates to its collaborators, so freezing it earlier would lock signatures that the real providers have not yet proven. Every step ends with a tested, demonstrable slice, so the project can stop after any of them.
