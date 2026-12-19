@@ -21,6 +21,7 @@ from assistant.core.expression import ExpressionResolver
 from assistant.core.personas import default_persona
 from assistant.core.pipeline import ChatPipeline
 from assistant.llm.protocol import LLMProvider
+from assistant.logging import get_logger
 from assistant.memory.protocol import Retriever
 from assistant.memory.service import MemoryService
 from assistant.models import (
@@ -36,6 +37,8 @@ from assistant.persistence.controller import DatabaseController
 from assistant.persistence.protocol import DatabaseProvider
 from assistant.tools.api import Tool, ToolContext
 from assistant.tools.registry import ToolExecutor, ToolRegistry
+
+logger = get_logger("core")
 
 
 class Assistant:
@@ -90,9 +93,14 @@ class Assistant:
         store that cannot be opened (or was written by a newer build, EC-07)
         fails startup instead of surfacing later as a ``health()`` detail. Both
         steps are idempotent, so calling ``start()`` again is harmless.
+
+        The startup audit reports reserved persona ids found in stored data
+        (A5): those rows are left in place and only logged, never deleted.
         """
         await self._controller.init_schema()
         await self._controller.ensure_persona(default_persona())
+        for finding in await self._controller.audit_reserved_scopes():
+            logger.warning("scope audit: %s", finding)
 
     async def chat(self, request: ChatRequest) -> ChatResult:
         return await self._pipeline.run(request)

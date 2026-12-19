@@ -10,17 +10,18 @@ from __future__ import annotations
 from uuid import uuid4
 
 from assistant.config.settings import RagSettings
+from assistant.errors import InvalidRequest
 from assistant.logging import get_logger
 from assistant.memory.protocol import Retriever
-from assistant.models import MemoryEntry, RetrievedChunk, StoredMessage
+from assistant.models import (
+    GLOBAL_PERSONA_SCOPE,
+    RESERVED_PERSONA_IDS,
+    MemoryEntry,
+    RetrievedChunk,
+    StoredMessage,
+)
 
 logger = get_logger("retriever")
-
-#: Index tag for facts that are not persona-scoped. The retrieval backend drops
-#: ``None`` tag values, so a global fact is stored under this sentinel scope
-#: instead; the public :class:`~assistant.models.MemoryEntry` still keeps
-#: ``persona_id=None`` as the source of truth.
-GLOBAL_PERSONA_SCOPE = "__global__"
 
 
 class MemoryService:
@@ -102,6 +103,12 @@ class MemoryService:
     async def remember_fact(
         self, text: str, persona_id: str | None = None
     ) -> MemoryEntry:
+        if persona_id is not None and persona_id in RESERVED_PERSONA_IDS:
+            # A reserved id is the global scope itself: allowing it here would
+            # write a "persona" fact into the global scope (A5).
+            raise InvalidRequest(
+                f"Persona id {persona_id!r} is reserved for internal memory scopes."
+            )
         entry = MemoryEntry(id=f"fact-{uuid4().hex}", persona_id=persona_id, text=text)
         scope = GLOBAL_PERSONA_SCOPE if persona_id is None else persona_id
         logger.info(
