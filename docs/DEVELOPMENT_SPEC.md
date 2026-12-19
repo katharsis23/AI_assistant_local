@@ -27,7 +27,7 @@ Labels: P0 — correctness/privacy; P1 — important improvement; P2 — evoluti
 | Version | Iterations | Outcome | Status |
 | --- | --- | --- |
 | v0.1.1 | A1–A5 | Local fixes and baseline | Done |
-| v0.1.2 | B1–B4 | guided generation and personas | TODO |
+| v0.1.2 | B1–B6 | guided generation and personas | TODO |
 | v0.1.3 | A6 |  Markdown Writer | TODO |
 | v0.2.0 | C1–C4 | Concurrency and failure correctness | TODO |
 | v0.2.1 | D1–D5 | Measurable optimization & before/after research report | TODO |
@@ -106,7 +106,7 @@ Never claim a tool action succeeded unless its result confirms success.
 
 ### B2 — Parameters and Budget [P1/S]
 
-Initial experiment: context window 8192, reserved output 2048, max output 2048, temperature 0.4–0.7 for analytics, 0.7–0.9 for conversational mode. These are not universal optima. Measure actual model/KV cache footprint on 16 GB RAM. Do not change all sampling parameters at once during A/B testing. Cap max output by reserve and provider limits. For reasoning models, verify whether reasoning tokens count toward the limit.
+Initial experiment: context window 8192, reserved output 2048, max output 2048, temperature 0.4–0.7 for analytics, 0.7–0.9 for conversational mode. These are not universal optima. Measure actual model/KV cache footprint on 16 GB RAM. Do not change all sampling parameters at once during A/B testing. Cap max output by reserve and provider limits. For reasoning models, verify whether reasoning tokens count toward the limit. Nice idea is to let user configurate these params. Create BaseModel to validate parameters and put them in `settings.llm.options`
 
 **Acceptance:** effective config shown in diagnostics without secrets; budget and max output aligned; boundary tests.
 
@@ -127,13 +127,21 @@ it; avoid repetitive changes. Do not expose tool mechanics in ordinary dialogue.
 
 ```
 
-Rin may have more open emotionality and enthusiasm, with the same standards of accuracy, autonomy respect, and privacy. Do not couple core to specific personas.
+Other persona may have more open emotionality and enthusiasm, with the same standards of accuracy, autonomy respect, and privacy. Do not couple core to specific personas.
 
 ### B4 — Few-Shot Examples [P2/S]
 
 Start with 2–4 short examples in the persona prompt without changing the DB. Example: User: “My architecture is perfect.” Assistant: “The provider boundaries are promising, but failure recovery and concurrency still need evidence.” Emotional example: User: “Nobody noticed my effort.” Assistant: “It sounds like recognition of your effort mattered, especially because you kept functioning despite the difficulty.” Examples are not real memories. Compare against no-examples; keep only if value justifies tokens.
 
-**Release gate:** A6 markdown acceptance tests pass; A/B prompt evaluation, options regression, stable expressions, no tool-calling degradation.
+**Release gate:** A/B prompt evaluation, options regression, stable expressions, no tool-calling degradation.
+
+### B5 - LLMCapabilities integration
+
+We have already defined LLMCapabilities class but it is not integrated in our system. Please, integrate it
+
+### B6 - Streaming Response
+
+Integrate Streaming response of LLM
 
 ## 5. v0.2.0 — Reliability & Consistency
 
