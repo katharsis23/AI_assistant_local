@@ -25,7 +25,7 @@ Unchecked items are planned, not implementation claims.
 
 - [x] A1 — reproducible baseline: `scripts/benchmark_baseline.py` (protocol `a1-baseline-v1`, synthetic corpus and query set, offline fakes plus live Ollama/RAG, p50/p95, embedding call counts, RAM, full `pytest` output); results recorded in [docs/RESEARCH.md](docs/RESEARCH.md#a1-baseline-protocol-a1-baseline-v1-19122026).
 - [x] A2 — lifecycle: one `AsyncExitStack` per owner — `Assistant.close()` closes llm, retriever and database once each (the duplicate `retriever.aclose()` is gone), a failing closer never blocks the rest, repeat close is a no-op, cancellation still runs the remaining closers, and `build_assistant` closes everything already built when composition or `start()` fails (`tests/test_lifecycle.py`).
-- [ ] A3 — most recent history: newest completed turns first, tool call and result as an indivisible group, the current query always included, explicit truncation/error over budget.
+- [x] A3 — most recent history: `HistorySource` emits complete turns only (paired tool calls/results, final answer), the budget keeps them newest-first and whole, restores chronological order, and raises `context_budget_exceeded` when the required content does not fit (`tests/test_context.py`).
 - [ ] A4 — `GenerationOptions`: pass effective options into every `LLMRequest` (including tool-loop calls) without mutating `Settings`.
 - [x] A5 — scope isolation: reserved persona id `__global__` is rejected on all create/update paths (`DatabaseController`, `MemoryService.remember_fact`, HTTP 400) and legacy rows are audited at startup without deletion (EC-18, ADR-028 note, `tests/test_scope_isolation.py`).
 
