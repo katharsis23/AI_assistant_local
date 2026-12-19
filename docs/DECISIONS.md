@@ -32,6 +32,7 @@
 | ADR-026 | Client must be abstract and do not depend on realization | Accepted | Pending | Yes |
 | ADR-027 | Standard-library logging by subsystem tag; unexpected failures become a typed `internal_error` envelope | Accepted | 2026-12-13 | Yes |
 | ADR-028 | Relational storage and the memory index stay two independent stores; cross-store consistency enforced at the orchestration layer | Accepted | Pending | Yes |
+| ADR-029 | HTTPS link in CI to RAG repository; Its fine as long as RAG library is public | Accepted | Pending | Yes |
 
 Accepted means a stated project direction, not a claim of implementation. For substantial decisions, create a separate file under `docs/decisions/` and link it here.
 
