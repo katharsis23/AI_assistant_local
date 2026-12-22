@@ -66,6 +66,7 @@ Unchecked items are planned, not implementation claims.
 - [ ] Model/prompt experiments, Linux/NixOS verification and AI usage documentation.
 - [ ] Consider increasing the timeout in UI. The app doesnt respond for amount of generating requests. Though request and flow are doing just fine
 - [x] Investigate the cause that memories are not working across the chat: `remember_fact` was never advertised because `tools.enabled` was empty; `config.json.example` now lists it (`restart` the server so `config.json` takes effect).
+- [ ] Fix image flickering during the streaming in Tauri client
 
 ## RAG/memory hardening and performance (recorded, planned)
 
