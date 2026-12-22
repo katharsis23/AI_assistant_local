@@ -299,6 +299,7 @@ class LLMResponse {
 class LLMCapabilities {
     +tool_calling bool
     +structured_output bool
+    +streaming bool
     +context_window Optional~int~
 }
 class ChatRequest {
@@ -425,6 +426,7 @@ note for LLMProviderName "Provider names are simple StrEnums. LLM_REGISTRY, DATA
 class LLMProvider {
     +capabilities LLMCapabilities
     +generate(request LLMRequest) LLMResponse
+    +stream(request LLMRequest) AsyncIterator~LLMStreamEvent~
     +aclose() None
 }
 <<Protocol>> LLMProvider
@@ -617,9 +619,9 @@ src/assistant/
 │   ├── parameters.py          # effective_budget, effective_options (B2)
 │   └── expression.py          # ExpressionResolver
 ├── llm/
-│   ├── protocol.py            # LLMProvider, LLMCapabilities, LLMRequest/Response
-│   ├── ollama.py              # OllamaProvider (non-streaming /api/chat)
-│   └── deepseek.py            # DeepseekLLMProvider (OpenAI-compatible /chat/completions)
+│   ├── protocol.py            # LLMProvider, LLMCapabilities, LLMRequest/Response, LLMStreamEvent
+│   ├── ollama.py              # OllamaProvider (/api/chat, single or streaming)
+│   └── deepseek.py            # DeepseekLLMProvider (OpenAI-compatible /chat/completions, single or streaming)
 ├── persistence/
 │   ├── protocol.py            # DatabaseProvider
 │   ├── controller.py          # DatabaseController

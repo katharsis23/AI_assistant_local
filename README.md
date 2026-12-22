@@ -63,6 +63,17 @@ curl -s --unix-socket "$SOCK" -H 'Content-Type: application/json' \
   http://localhost/chat | jq '.chat_id, .message.message.content'
 ```
 
+```bash
+# 5. the same turn streamed as Server-Sent Events (B6; `-N` disables curl buffering).
+#    Frames are `data: {ChatStreamEvent JSON}`: `delta` text, `tool` events, a
+#    closing `done` with the persisted ChatResult, or `error` if it fails late.
+#    Set `llm.provider_config.streaming` to false to force a one-event answer
+#    instead (the endpoint then refuses with 501 and clients use POST /chat).
+curl -sN --unix-socket "$SOCK" -H 'Content-Type: application/json' \
+  -d '{"persona_id": "default", "text": "Say hello in three words."}' \
+  http://localhost/chat/stream
+```
+
 Reuse the `chat_id` printed by step 4 to read the history back, and check both error shapes:
 
 ```bash

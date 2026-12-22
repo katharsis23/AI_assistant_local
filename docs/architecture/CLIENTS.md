@@ -14,6 +14,7 @@ Every client exposes the same operations as the `Assistant` facade:
 | `health()` | `GET /health` | `health` | `ClientAdapter.health` |
 | `diagnostics()` | `GET /diagnostics` | `diagnostics` | `ClientAdapter.diagnostics` |
 | `chat(ChatRequest)` / `send(...)` | `POST /chat` | `chat` | `ClientAdapter.chat` |
+| `chat_stream(ChatRequest)` (B6) | `POST /chat/stream` (SSE) | — (buffered HTTP in Rust) | `ClientAdapter.chat_stream` |
 | `createChat(personaId)` | `POST /chats` | `create_chat` | `ClientAdapter.create_chat` |
 | `listChats()` | `GET /chats` | `list_chats` | `ClientAdapter.list_chats` |
 | `getHistory(chatId, limit)` | `GET /chats/{id}/messages` | `get_history` | `ClientAdapter.get_history` |
@@ -27,11 +28,20 @@ Every client exposes the same operations as the `Assistant` facade:
 
 **The DTOs are the shared vocabulary**, not only the method names: `Persona`,
 `Chat`, `StoredMessage`, `Message`, `ChatResult`, `MemoryEntry`, `HealthReport`,
-`DiagnosticsReport`, `GenerationOptions` and `ErrorResponse`. The Pydantic models in `src/assistant/models.py` are the
+`DiagnosticsReport`, `GenerationOptions`, `ErrorResponse` and, for streamed
+turns, `ChatStreamEvent` with `StreamEventType` (`delta`/`tool`/`done`/`error`).
+The Pydantic models in `src/assistant/models.py` are the
 source of truth; `src/assistant/api/__init__.py` re-exports them, the TypeScript
 interface in `assistant-tauri/src/client.ts` mirrors them field for field, and
 the Rust commands pass the same JSON through without renaming. A view imports
 the contract and the DTO types only.
+
+**Streaming (B6).** `AssistantClient.chat_stream` is an additive operation: it
+is defined on the Python protocol and realised by `ClientAdapter`, which reads
+the SSE frames of `POST /chat/stream`. Pre-flight failures raise before
+iteration; an `error` frame becomes the typed exception. A client that cannot
+stream (the Tauri client buffers whole HTTP responses in Rust) keeps calling
+`chat()`; the backend never branches on the client.
 
 **The wire interface** is FastAPI over the local Unix domain socket (ADR-023):
 JSON request/response bodies, the shared `{code, message}` error envelope, and
