@@ -14,6 +14,8 @@ the transport therefore never changes the abstraction (ADR-026).
 
 from __future__ import annotations
 
+import json
+from collections.abc import AsyncIterator
 from pathlib import Path
 from time import perf_counter
 from types import TracebackType
@@ -26,6 +28,7 @@ from assistant.api import (
     Chat,
     ChatRequest,
     ChatResult,
+    ChatStreamEvent,
     ConfigError,
     DiagnosticsReport,
     HealthReport,
@@ -40,6 +43,7 @@ from assistant.api import (
     ProviderUnavailable,
     StorageError,
     StoredMessage,
+    StreamEventType,
     TransportError,
     UnsupportedCapability,
 )
@@ -75,6 +79,10 @@ class AssistantClient(Protocol):
     async def diagnostics(self) -> DiagnosticsReport: ...
 
     async def chat(self, request: ChatRequest) -> ChatResult: ...
+
+    async def chat_stream(
+        self, request: ChatRequest
+    ) -> AsyncIterator[ChatStreamEvent]: ...
 
     async def create_chat(self, persona_id: str) -> Chat: ...
 
@@ -183,6 +191,62 @@ class ClientAdapter:
         )
         return ChatResult.model_validate(response.json())
 
+    async def chat_stream(self, request: ChatRequest) -> AsyncIterator[ChatStreamEvent]:
+        """Start a streamed turn as SSE frames and yield its events (B6).
+
+        Pre-flight failures (an invalid request, a provider that cannot stream)
+        arrive as a normal HTTP error and raise here, before any event; a
+        failure after the stream opened arrives as an ``error`` event which is
+        mapped back to the typed exception while iterating.
+        """
+        started = perf_counter()
+        http_request = self._client.build_request(
+            "POST", "/chat/stream", json=request.model_dump(mode="json")
+        )
+        try:
+            response = await self._client.send(http_request, stream=True)
+        except httpx.HTTPError as exc:
+            elapsed = (perf_counter() - started) * 1000
+            logger.error("POST /chat/stream failed after %.1f ms: %s", elapsed, exc)
+            raise TransportError(
+                f"Cannot reach the assistant API at {self._socket_path}: {exc} (EC-10)."
+            ) from exc
+        if response.status_code >= 400:
+            await response.aread()
+            await response.aclose()
+            error = _error_from_response(response)
+            logger.warning(
+                "POST /chat/stream -> %d %s: %s",
+                response.status_code,
+                error.code,
+                error.message,
+            )
+            raise error
+        return self._read_stream(response, started)
+
+    async def _read_stream(
+        self, response: httpx.Response, started: float
+    ) -> AsyncIterator[ChatStreamEvent]:
+        try:
+            async for line in response.aiter_lines():
+                payload = line.strip()
+                if not payload:
+                    continue
+                if payload.startswith("data:"):
+                    payload = payload[len("data:") :].strip()
+                if not payload:
+                    continue
+                event = _stream_event(payload)
+                if event.type is StreamEventType.error and event.error is not None:
+                    raise _error_from_envelope(event.error.code, event.error.message)
+                yield event
+        finally:
+            await response.aclose()
+            elapsed = (perf_counter() - started) * 1000
+            logger.info(
+                "POST /chat/stream -> %d (%.1f ms)", response.status_code, elapsed
+            )
+
     async def create_chat(self, persona_id: str) -> Chat:
         response = await self._send("POST", "/chats", json={"persona_id": persona_id})
         return Chat.model_validate(response.json())
@@ -239,6 +303,24 @@ def _default_socket_path() -> Path:
     return default_socket_path()
 
 
+def _stream_event(payload: str) -> ChatStreamEvent:
+    """Parse one SSE frame body; an unreadable frame is a provider error."""
+    try:
+        return ChatStreamEvent.model_validate(json.loads(payload))
+    except ValueError as exc:
+        raise InvalidProviderResponse(
+            "The assistant API streamed an event that is not valid JSON."
+        ) from exc
+
+
+def _error_from_envelope(code: str, message: str) -> AssistantError:
+    """Rebuild the typed error a ``{code, message}`` envelope describes."""
+    exception_type = _EXCEPTION_BY_CODE.get(code)
+    if exception_type is None:
+        return AssistantError(message, code=code)
+    return exception_type(message)
+
+
 def _error_from_response(response: httpx.Response) -> AssistantError:
     """Rebuild the typed error the server reported in the shared envelope."""
     try:
@@ -249,10 +331,7 @@ def _error_from_response(response: httpx.Response) -> AssistantError:
     message = str(
         payload.get("message") or f"The API returned HTTP {response.status_code}."
     )
-    exception_type = _EXCEPTION_BY_CODE.get(code)
-    if exception_type is None:
-        return AssistantError(message, code=code)
-    return exception_type(message)
+    return _error_from_envelope(code, message)
 
 
 __all__ = ["AssistantClient", "ClientAdapter"]

@@ -130,6 +130,7 @@ def create_app(
             "docs": "/docs",
             "health": "/health",
             "diagnostics": "/diagnostics",
+            "chat_stream": "/chat/stream",
         }
 
     return app

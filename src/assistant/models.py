@@ -143,6 +143,32 @@ class ErrorResponse(BaseModel):
     message: str
 
 
+class StreamEventType(StrEnum):
+    """Kinds of event a streamed chat turn emits (B6)."""
+
+    delta = "delta"
+    tool = "tool"
+    done = "done"
+    error = "error"
+
+
+class ChatStreamEvent(BaseModel):
+    """One event of a streamed chat turn (B6), shared by every transport.
+
+    ``delta`` carries a text fragment of the assistant reply, ``tool`` reports
+    one executed tool call, ``done`` carries the persisted :class:`ChatResult`
+    and ``error`` carries the shared error envelope for a failure that happens
+    after the stream started (a failure before the first event is a normal
+    typed error, e.g. an HTTP status).
+    """
+
+    type: StreamEventType
+    text: str = ""
+    tool_event: ToolEvent | None = None
+    result: ChatResult | None = None
+    error: ErrorResponse | None = None
+
+
 class MemoryEntry(BaseModel):
     id: str
     persona_id: str | None = None
@@ -185,6 +211,7 @@ class DiagnosticsReport(BaseModel):
     api_key_configured: bool = False
     tool_calling: bool = False
     structured_output: bool = False
+    streaming: bool = False
     context_window: int | None = None
     options: GenerationOptions = Field(default_factory=GenerationOptions)
     max_output_tokens: int = 0

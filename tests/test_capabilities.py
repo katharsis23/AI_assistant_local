@@ -55,6 +55,7 @@ async def test_capabilities_are_read_once_and_govern_the_turn() -> None:
         reply="Hi",
         tool_calling=True,
         structured_output=True,
+        streaming=True,
         context_window=4096,
     )
     assistant = _assistant(llm, tools=True)
@@ -67,6 +68,7 @@ async def test_capabilities_are_read_once_and_govern_the_turn() -> None:
     assert any(spec.name == "echo" for spec in llm.requests[0].tools)
     assert report.tool_calling is True
     assert report.structured_output is True
+    assert report.streaming is True
     assert report.context_window == 4096
     # The declared window caps the budget resolved from the same snapshot.
     assert report.context_budget_tokens == 4096
