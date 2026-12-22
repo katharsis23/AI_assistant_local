@@ -304,6 +304,119 @@ def test_tool_calling_is_declared_by_configuration_not_detected() -> None:
     assert disabled.capabilities.structured_output is False
 
 
+def test_streaming_is_declared_by_configuration() -> None:
+    assert _provider(
+        lambda request: httpx.Response(200, json={})
+    ).capabilities.streaming
+    disabled = _provider(lambda request: httpx.Response(200, json={}), streaming=False)
+
+    assert disabled.capabilities.streaming is False
+
+
+def _ndjson(*chunks: dict[str, object]) -> bytes:
+    return b"".join(json.dumps(chunk).encode() + b"\n" for chunk in chunks)
+
+
+async def test_stream_normalises_ndjson_chunks_and_tool_calls() -> None:
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["payload"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            content=_ndjson(
+                {"message": {"role": "assistant", "content": "hi "}, "done": False},
+                {"message": {"role": "assistant", "content": "there"}, "done": False},
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {"function": {"name": "echo", "arguments": {"text": "hi"}}}
+                        ],
+                    },
+                    "done": True,
+                    "done_reason": "stop",
+                    "prompt_eval_count": 3,
+                    "eval_count": 2,
+                },
+            ),
+        )
+
+    provider = _provider(handler)
+    events = [event async for event in provider.stream(_request())]
+    await provider.aclose()
+
+    payload = captured["payload"]
+    assert isinstance(payload, dict)
+    assert payload["stream"] is True
+    assert [event.delta for event in events] == ["hi ", "there", ""]
+    final = events[-1]
+    assert final.done is True
+    assert final.finish_reason == "stop"
+    assert final.usage is not None
+    assert final.usage.total_tokens == 5
+    assert [call.name for call in final.tool_calls] == ["echo"]
+    assert final.tool_calls[0].arguments == {"text": "hi"}
+
+
+async def test_stream_falls_back_to_one_event_when_streaming_is_disabled() -> None:
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["payload"] = json.loads(request.content)
+        return httpx.Response(
+            200, json={"message": {"content": "whole reply"}, "done_reason": "stop"}
+        )
+
+    provider = _provider(handler, streaming=False)
+    events = [event async for event in provider.stream(_request())]
+    await provider.aclose()
+
+    payload = captured["payload"]
+    assert isinstance(payload, dict)
+    assert payload["stream"] is False
+    assert [(event.delta, event.done) for event in events] == [("whole reply", True)]
+
+
+async def test_stream_error_status_is_a_provider_error() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, json={"error": "boom"})
+
+    provider = _provider(handler)
+    try:
+        with pytest.raises(ProviderError) as excinfo:
+            _ = [event async for event in provider.stream(_request())]
+    finally:
+        await provider.aclose()
+
+    assert "500" in str(excinfo.value)
+
+
+async def test_stream_unreachable_server_raises_provider_unavailable() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=request)
+
+    provider = _provider(handler)
+    try:
+        with pytest.raises(ProviderUnavailable):
+            _ = [event async for event in provider.stream(_request())]
+    finally:
+        await provider.aclose()
+
+
+async def test_stream_non_json_line_raises_invalid_provider_response() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"<html>not json</html>\n")
+
+    provider = _provider(handler)
+    try:
+        with pytest.raises(InvalidProviderResponse):
+            _ = [event async for event in provider.stream(_request())]
+    finally:
+        await provider.aclose()
+
+
 def test_invalid_provider_config_raises_config_error() -> None:
     with pytest.raises(ConfigError):
         OllamaProvider(_settings(url=None))

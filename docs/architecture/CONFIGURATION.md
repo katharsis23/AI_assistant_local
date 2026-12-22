@@ -34,7 +34,7 @@ There is no port, host or TLS setting for the normal path: the API is reachable 
 
 The index file is deliberately independent of `database.path`: rebuilding embeddings must never touch chat history or persona data (ADR-025). `top_k` also sets the filter over-fetch — the library caps the KNN window at `MAX_KNN_K = 4096` and falls back to an exact filtered scan, so a large or selective request cannot crash retrieval (EC-15).
 
-The vendor endpoint is provider data, not shared configuration: `llm.url` was removed and Ollama's `url` now lives in `llm.provider_config`, next to `timeout_seconds` and `tool_calling`. That way a second adapter adds no field to `LLMSettings` and the shared schema stays free of vendor names (ADR-022).
+The vendor endpoint is provider data, not shared configuration: `llm.url` was removed and Ollama's `url` now lives in `llm.provider_config`, next to `timeout_seconds`, `tool_calling` and `streaming`. That way a second adapter adds no field to `LLMSettings` and the shared schema stays free of vendor names (ADR-022).
 
 `llm.options` keys (`GenerationOptions`, validated by Pydantic at load time, B2; the pipeline copies the effective values into every request, A4):
 
@@ -46,7 +46,7 @@ The vendor endpoint is provider data, not shared configuration: `llm.url` was re
 | `stop` | `[]` | — | Stop sequences; an empty list sends nothing. |
 | `available_expressions` | `{}` | — | Core-only field; it is never forwarded to a vendor adapter. |
 
-Options that are not modelled (seed, repetition penalties, structured/JSON output, streaming) are not sent. `llm.provider_config.context_window` is capability metadata: it is never sent to a vendor, and when declared it caps the effective context budget (`core.parameters.effective_budget`). See [PROVIDERS.md](PROVIDERS.md) for the exact payload mapping.
+Options that are not modelled (seed, repetition penalties, structured/JSON output) are not sent. `llm.provider_config.context_window` and `llm.provider_config.streaming` are capability metadata: `context_window` is never sent to a vendor and, when declared, caps the effective context budget (`core.parameters.effective_budget`); `streaming` (default `true`) declares the streamed `POST /chat/stream` path — set it to `false` to force the non-streaming request (the adapter's `stream()` then yields one event and the endpoint answers `501`). See [PROVIDERS.md](PROVIDERS.md) for the exact payload mapping.
 
 `context` keys (B2):
 
@@ -62,6 +62,6 @@ Options that are not modelled (seed, repetition penalties, structured/JSON outpu
 |---|---|---|
 | `few_shot_examples` | `true` | Sends the core few-shot style examples block (`core.prompt.FEW_SHOT_EXAMPLES`). Set to `false` to A/B compare against no examples; the examples are never stored in the database. |
 
-**Diagnostics.** `Assistant.diagnostics()` (and `GET /diagnostics`, plus the Python and Tauri clients) reports the effective configuration: provider and model, `api_key_configured` (the key itself is never serialised and `provider_config` is omitted), the declared capabilities from the single composition snapshot (`tool_calling`, `structured_output`, `context_window`; B5), the effective `options` with the capped `max_tokens` (`max_output_tokens`), the effective `context_budget_tokens`/`reserved_output_tokens`/`room_tokens`, history limit, database provider, retriever, `rag_top_k` and the few-shot switch.
+**Diagnostics.** `Assistant.diagnostics()` (and `GET /diagnostics`, plus the Python and Tauri clients) reports the effective configuration: provider and model, `api_key_configured` (the key itself is never serialised and `provider_config` is omitted), the declared capabilities from the single composition snapshot (`tool_calling`, `structured_output`, `streaming`, `context_window`; B5, B6), the effective `options` with the capped `max_tokens` (`max_output_tokens`), the effective `context_budget_tokens`/`reserved_output_tokens`/`room_tokens`, history limit, database provider, retriever, `rag_top_k` and the few-shot switch.
 
 LLM, DB and RAG ship in the default configuration. Disabling RAG explicitly is not supported: `RetrieverName` has a single member, and a failing retriever degrades a chat turn to a warning instead of removing memory from the pipeline (ADR-025). Keep secrets out of committed files and logs; document configuration precedence once file format is selected. Invalid provider names or settings must fail clearly.

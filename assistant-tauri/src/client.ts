@@ -13,8 +13,15 @@ export interface ChatResult { chat_id: string; message: StoredMessage; expressio
 export interface MemoryEntry { id: string; persona_id: string | null; text: string; created_at: string }
 export interface HealthReport { llm_ok: boolean; database_ok: boolean; retriever_ok: boolean; details: Record<string, string> }
 export interface GenerationOptions { temperature: number; top_p: number; max_tokens: number | null; stop: string[]; available_expressions: Record<string, string> | null }
-export interface DiagnosticsReport { llm_provider: string; llm_model: string; api_key_configured: boolean; tool_calling: boolean; structured_output: boolean; context_window: number | null; options: GenerationOptions; max_output_tokens: number; context_budget_tokens: number; reserved_output_tokens: number; room_tokens: number; history_limit: number; database_provider: string; retriever: string; rag_top_k: number; few_shot_examples: boolean }
+export interface DiagnosticsReport { llm_provider: string; llm_model: string; api_key_configured: boolean; tool_calling: boolean; structured_output: boolean; streaming: boolean; context_window: number | null; options: GenerationOptions; max_output_tokens: number; context_budget_tokens: number; reserved_output_tokens: number; room_tokens: number; history_limit: number; database_provider: string; retriever: string; rag_top_k: number; few_shot_examples: boolean }
 export interface ChatRequest { chat_id?: string | null; persona_id: string; text: string }
+
+// B6: `POST /chat/stream` (Server-Sent Events) sends these DTOs. The Tauri
+// transport buffers whole HTTP responses in Rust, so the WebView still calls
+// `send()` / `POST /chat`; the types mirror the backend for future use.
+export type StreamEventType = 'delta' | 'tool' | 'done' | 'error';
+export interface ErrorResponse { code: string; message: string }
+export interface ChatStreamEvent { type: StreamEventType; text: string; tool_event: ToolEvent | null; result: ChatResult | null; error: ErrorResponse | null }
 
 // Stable error codes travel in the shared {code, message} envelope; a failed
 // invoke rejects with the same shape, which this error surfaces unchanged.

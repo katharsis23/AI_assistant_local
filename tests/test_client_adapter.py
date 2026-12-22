@@ -28,6 +28,7 @@ from assistant.api import (
     HealthReport,
     Persona,
     StoredMessage,
+    StreamEventType,
 )
 from assistant.config.settings import Settings, load_settings
 from assistant.core.personas import DEFAULT_PERSONA_ID
@@ -36,6 +37,7 @@ from assistant.errors import (
     NotFound,
     ProviderTimeout,
     TransportError,
+    UnsupportedCapability,
 )
 from assistant.llm.protocol import LLMRequest, LLMResponse
 from tests.fakes import FakeLLMProvider, InMemoryDatabase, InMemoryRetriever
@@ -220,3 +222,36 @@ async def test_an_unreachable_socket_raises_transport_error(tmp_path: Path) -> N
     async with _client(tmp_path / "missing.sock") as client:
         with pytest.raises(TransportError):
             await client.health()
+
+
+async def test_chat_stream_round_trip_returns_typed_events(tmp_path: Path) -> None:
+    llm = FakeLLMProvider(reply="hello world", streaming=True, chunk_size=4)
+    with _served(tmp_path, llm) as path:
+        async with _client(path) as client:
+            stream = await client.chat_stream(
+                ChatRequest(persona_id=DEFAULT_PERSONA_ID, text="ping")
+            )
+            events = [event async for event in stream]
+
+    deltas = "".join(
+        event.text for event in events if event.type is StreamEventType.delta
+    )
+    assert deltas == "hello world"
+    final = events[-1]
+    assert final.type is StreamEventType.done
+    assert final.result is not None
+    assert final.result.message.message.content == "hello world"
+    assert final.result.chat_id
+
+
+async def test_chat_stream_maps_unsupported_capability_to_a_typed_error(
+    tmp_path: Path,
+) -> None:
+    with _served(tmp_path) as path:
+        async with _client(path) as client:
+            with pytest.raises(UnsupportedCapability) as excinfo:
+                await client.chat_stream(
+                    ChatRequest(persona_id=DEFAULT_PERSONA_ID, text="ping")
+                )
+
+    assert excinfo.value.code == "unsupported_capability"

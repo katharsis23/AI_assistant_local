@@ -12,26 +12,33 @@ failures never abort the turn (EC-04).
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass
 from time import perf_counter
 
 from assistant.config.settings import Settings
 from assistant.core.context import ContextBuilder
 from assistant.core.expression import ExpressionResolver
 from assistant.core.parameters import EffectiveBudget, effective_options
-from assistant.errors import InvalidRequest
+from assistant.errors import InvalidRequest, UnsupportedCapability
 from assistant.llm.protocol import LLMCapabilities, LLMProvider, LLMRequest, LLMResponse
 from assistant.logging import get_logger
 from assistant.memory.service import MemoryService
 from assistant.models import (
     ChatRequest,
     ChatResult,
+    ChatState,
+    ChatStreamEvent,
     GenerationOptions,
     Message,
     Persona,
     Role,
+    StoredMessage,
+    StreamEventType,
+    ToolCall,
     ToolEvent,
     ToolSpec,
+    Usage,
 )
 from assistant.persistence.controller import DatabaseController
 from assistant.tools.api import Tool, ToolContext, ToolResult
@@ -73,6 +80,37 @@ class ChatPipeline:
 
     async def run(self, request: ChatRequest) -> ChatResult:
         started = perf_counter()
+        turn = await self._prepare(request)
+        response, tool_events, warnings, requested = await self._generate_with_tools(
+            turn.llm_request,
+            turn.chat_id,
+            self._tool_context(turn.state.persona.id),
+            turn.expression_tool,
+        )
+        return await self._finish(
+            turn, response, tool_events, warnings, requested, started
+        )
+
+    async def stream(self, request: ChatRequest) -> AsyncIterator[ChatStreamEvent]:
+        """Start a streamed turn; pre-flight errors raise before it begins (B6).
+
+        Returns an async iterator once the request passed validation, the user
+        turn is persisted and the declared capabilities allow streaming, so a
+        transport can map ``InvalidRequest``/``UnsupportedCapability`` to a
+        normal typed error; only a failure *after* the first event becomes an
+        ``error`` event (added by the transport).
+        """
+        if not self._capabilities.streaming:
+            raise UnsupportedCapability(
+                "The configured LLM provider does not declare streaming support; "
+                "use chat() instead."
+            )
+        started = perf_counter()
+        turn = await self._prepare(request)
+        return self._stream_turn(turn, started)
+
+    async def _prepare(self, request: ChatRequest) -> _Turn:
+        """Validate the request, persist the user turn and build the LLM request."""
         logger.info(
             "chat turn start persona=%s chat=%s text_chars=%d",
             request.persona_id,
@@ -106,36 +144,50 @@ class ChatPipeline:
         llm_request = llm_request.model_copy(
             update={"options": self._generation_options()}
         )
-        response, tool_events, warnings, requested = await self._generate_with_tools(
-            llm_request,
-            chat_id,
-            self._tool_context(state.persona.id),
-            expression_tool,
-        )
-        assistant_message = await self._controller.append_message(
-            chat_id, response.message
+        return _Turn(
+            chat_id=chat_id,
+            state=state,
+            user_message=user_message,
+            llm_request=llm_request,
+            expression_tool=expression_tool,
         )
 
+    async def _finish(
+        self,
+        turn: _Turn,
+        response: LLMResponse,
+        tool_events: list[ToolEvent],
+        warnings: list[str],
+        requested: str | None,
+        started: float,
+    ) -> ChatResult:
+        """Persist the answer, index the turn and resolve the expression."""
+        assistant_message = await self._controller.append_message(
+            turn.chat_id, response.message
+        )
         try:
             await self._memory.index_turn(
-                chat_id, request.persona_id, user_message, assistant_message
+                turn.chat_id,
+                turn.state.persona.id,
+                turn.user_message,
+                assistant_message,
             )
         except Exception as exc:  # persist-then-index: history is never lost
-            logger.warning("memory indexing failed chat=%s: %s", chat_id, exc)
+            logger.warning("memory indexing failed chat=%s: %s", turn.chat_id, exc)
             warnings.append(f"memory indexing failed: {exc}")
 
-        expression = self._expression_resolver.resolve(state.persona, requested)
+        expression = self._expression_resolver.resolve(turn.state.persona, requested)
         logger.info(
             "chat turn done chat=%s finish=%s tool_events=%d warnings=%d "
             "duration_ms=%.0f",
-            chat_id,
+            turn.chat_id,
             response.finish_reason,
             len(tool_events),
             len(warnings),
             (perf_counter() - started) * 1000,
         )
         return ChatResult(
-            chat_id=chat_id,
+            chat_id=turn.chat_id,
             message=assistant_message,
             expression=expression,
             tool_events=tool_events,
@@ -192,15 +244,9 @@ class ChatPipeline:
             await self._controller.append_message(chat_id, response.message)
             messages.append(response.message)
             for call in response.message.tool_calls:
-                if expression_tool is not None and call.name == SET_EXPRESSION_TOOL:
-                    result = await self._tool_executor.execute_tool(
-                        expression_tool, call, context
-                    )
-                    candidate = call.arguments.get("expression_id")
-                    if isinstance(candidate, str):
-                        requested = candidate
-                else:
-                    result = await self._tool_executor.execute(call, context)
+                result, requested = await self._run_tool(
+                    call, expression_tool, context, requested
+                )
                 events.append(_event(call.name, result))
                 tool_message = Message(
                     role=Role.tool,
@@ -218,14 +264,150 @@ class ChatPipeline:
                 f"Tool loop stopped after {iterations} iteration(s) "
                 "without a final answer."
             )
-            response = LLMResponse(
-                message=Message(
-                    role=Role.assistant,
-                    content="I could not finish this request within the tool limit.",
-                ),
-                finish_reason="tool_limit",
-            )
+            response = _tool_limit_response()
         return response, events, warnings, requested
+
+    async def _stream_turn(
+        self, turn: _Turn, started: float
+    ) -> AsyncIterator[ChatStreamEvent]:
+        """Run the turn against ``LLMProvider.stream`` and yield its events (B6).
+
+        The tool loop is the same bounded loop as the non-streaming path: each
+        round streams its deltas, every executed call is reported as a ``tool``
+        event, the answer is persisted and indexed once and the closing event
+        carries the same :class:`ChatResult` ``run()`` returns.
+        """
+        events: list[ToolEvent] = []
+        warnings: list[str] = []
+        requested: str | None = None
+        context = self._tool_context(turn.state.persona.id)
+        request = turn.llm_request
+        messages = list(request.messages)
+        iterations = 0
+
+        box = _StreamBox()
+        async for delta in self._stream_round(request, box):
+            yield ChatStreamEvent(type=StreamEventType.delta, text=delta)
+        response = box.response()
+
+        while response.message.tool_calls and (
+            iterations < self._settings.tools.max_iterations
+        ):
+            iterations += 1
+            logger.debug(
+                "tool loop iteration=%d calls=%s",
+                iterations,
+                [call.name for call in response.message.tool_calls],
+            )
+            await self._controller.append_message(turn.chat_id, response.message)
+            messages.append(response.message)
+            for call in response.message.tool_calls:
+                result, requested = await self._run_tool(
+                    call, turn.expression_tool, context, requested
+                )
+                event = _event(call.name, result)
+                events.append(event)
+                yield ChatStreamEvent(type=StreamEventType.tool, tool_event=event)
+                tool_message = Message(
+                    role=Role.tool,
+                    content=_tool_content(result),
+                    tool_call_id=call.id,
+                )
+                await self._controller.append_message(turn.chat_id, tool_message)
+                messages.append(tool_message)
+            box = _StreamBox()
+            async for delta in self._stream_round(
+                request.model_copy(update={"messages": messages}), box
+            ):
+                yield ChatStreamEvent(type=StreamEventType.delta, text=delta)
+            response = box.response()
+
+        if response.message.tool_calls:
+            warnings.append(
+                f"Tool loop stopped after {iterations} iteration(s) "
+                "without a final answer."
+            )
+            response = _tool_limit_response()
+
+        final = await self._finish(turn, response, events, warnings, requested, started)
+        yield ChatStreamEvent(type=StreamEventType.done, result=final)
+
+    async def _stream_round(
+        self, request: LLMRequest, box: _StreamBox
+    ) -> AsyncIterator[str]:
+        """Stream one model round, collecting the neutral response in ``box``."""
+        async for event in self._llm.stream(request):
+            if event.delta:
+                box.text.append(event.delta)
+                yield event.delta
+            if event.tool_calls:
+                box.tool_calls.extend(event.tool_calls)
+            if event.finish_reason:
+                box.finish_reason = event.finish_reason
+            if event.usage is not None:
+                box.usage = event.usage
+
+    async def _run_tool(
+        self,
+        call: ToolCall,
+        expression_tool: SetExpressionTool | None,
+        context: ToolContext,
+        requested: str | None,
+    ) -> tuple[ToolResult, str | None]:
+        """Execute one requested call, remembering the last expression id."""
+        if expression_tool is not None and call.name == SET_EXPRESSION_TOOL:
+            result = await self._tool_executor.execute_tool(
+                expression_tool, call, context
+            )
+            candidate = call.arguments.get("expression_id")
+            if isinstance(candidate, str):
+                requested = candidate
+        else:
+            result = await self._tool_executor.execute(call, context)
+        return result, requested
+
+
+@dataclass(frozen=True, slots=True)
+class _Turn:
+    """What one turn prepared before the model is called (B6)."""
+
+    chat_id: str
+    state: ChatState
+    user_message: StoredMessage
+    llm_request: LLMRequest
+    expression_tool: SetExpressionTool | None
+
+
+class _StreamBox:
+    """Collects one streamed round into the neutral response the pipeline uses."""
+
+    def __init__(self) -> None:
+        self.text: list[str] = []
+        self.tool_calls: list[ToolCall] = []
+        self.finish_reason = "stop"
+        self.usage: Usage | None = None
+
+    def response(self) -> LLMResponse:
+        return LLMResponse(
+            message=Message(
+                role=Role.assistant,
+                content="".join(self.text),
+                tool_calls=self.tool_calls,
+            ),
+            finish_reason=self.finish_reason,
+            usage=self.usage,
+        )
+
+
+def _tool_limit_response() -> LLMResponse:
+    """The answer used when the bounded tool loop runs out of iterations."""
+    return LLMResponse(
+        message=Message(
+            role=Role.assistant,
+            content="I could not finish this request within the tool limit.",
+        ),
+        finish_reason="tool_limit",
+    )
 
 
 def _event(name: str, result: ToolResult) -> ToolEvent:

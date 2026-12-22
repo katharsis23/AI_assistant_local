@@ -1,6 +1,6 @@
 # Transport and UI
 
-Accepted: FastAPI is a thin transport adapter, not the application core. Qt/QML is the reference desktop client. Non-streaming responses are sufficient for MVP; streaming is deferred polish.
+Accepted: FastAPI is a thin transport adapter, not the application core. Qt/QML is the reference desktop client. Non-streaming responses stay the default; token streaming is an additive `POST /chat/stream` endpoint (B6, ADR-031).
 
 FastAPI startup initializes settings and application components once, and shutdown releases resources. Routes validate/translate transport DTOs and call the facade or relevant application controllers. Do not place orchestration, retrieval or provider selection in routes. The core remains callable from Python and tests.
 
@@ -18,10 +18,11 @@ Verify a complete chat flow and Markdown creation through UI/API, and verify the
 
 | Method and path | Facade call | Notes |
 |---|---|---|
-| `GET /` | — | Discovery document (name, version, `/docs`, `/health`, `/diagnostics`); hidden from the schema. |
+| `GET /` | — | Discovery document (name, version, `/docs`, `/health`, `/diagnostics`, `/chat/stream`); hidden from the schema. |
 | `GET /health` | `health()` | Always `200`; degradation is data in `llm_ok`/`database_ok`/`retriever_ok` plus `details`. |
 | `GET /diagnostics` | `diagnostics()` | `200` with the effective configuration (`DiagnosticsReport`, B2); secrets are never included (`api_key_configured` only). |
 | `POST /chat` | `chat(ChatRequest)` | `{persona_id, chat_id?, text}` in, `ChatResult` out (`chat_id`, stored message, expression, tool events, warnings). |
+| `POST /chat/stream` | `chat_stream(ChatRequest)` | Server-Sent Events (`text/event-stream`, B6): `data: {ChatStreamEvent JSON}` frames — `delta` text fragments, `tool` events as calls execute, and one closing `done` carrying the persisted `ChatResult`. Pre-flight errors (invalid request, provider without `streaming`) keep the normal status and envelope (`400`/`501`); a failure after the stream started is sent as an `error` frame with the same envelope. |
 | `POST /chats` | `create_chat(CreateChatRequest)` | `201` with the new chat. |
 | `GET /chats` | `list_chats()` | Newest first, as the provider returns them. |
 | `DELETE /chats/{id}` | `delete_chat(id)` | `204`; an unknown id is not an error (deletion is idempotent). Deletes the history and purges the chat's turn embeddings from the index (ADR-025). |
@@ -30,6 +31,8 @@ Verify a complete chat flow and Markdown creation through UI/API, and verify the
 | `PUT /personas/{id}` | `save_persona(Persona)` | The body must repeat the path id (`400` otherwise) so a typo cannot create a second persona. |
 | `DELETE /personas/{id}` | `delete_persona(id)` | Cascades to chats and memories (EC-11); the persona's indexed documents are not purged yet (TODO, leak-safe through the persona filter). |
 | `GET /memories?persona_id=`, `POST /memories`, `DELETE /memories/{id}` | `list_memories()`, `remember(RememberRequest)`, `delete_memory(id)` | `POST` returns `201`; `persona_id` on the request is optional (a fact shared by every persona). |
+
+**Streaming (B6).** `POST /chat/stream` is the same turn as `POST /chat` with a different rendering: the route awaits `assistant.chat_stream(body)` — which raises typed errors before the first frame — and wraps the returned iterator in a `StreamingResponse`. Frames are `data: <ChatStreamEvent JSON>\n\n`; the JSON `type` field (`delta`/`tool`/`done`/`error`) is the discriminator. A failure raised mid-iteration is logged and rendered as an `error` frame with the shared envelope instead of a broken connection, because the status line has already been sent. The request middleware line is written when the headers go out, so its duration is time-to-first-frame; the stream's own timing is in the LLM log lines. `ClientAdapter.chat_stream` consumes the same frames and maps an `error` frame back to the typed exception; the Tauri client keeps using `POST /chat`, because its Rust HTTP exchange buffers whole responses and sends `Connection: close`.
 
 **Error envelope.** All errors share `ErrorResponse` (`code`, `message`), and `http_errors.py` is the only place that maps codes to statuses: `invalid_request` → `400`, `not_found` → `404`, `unsupported_capability` → `501`, `provider_unavailable` → `503`, `provider_timeout` → `504`, `invalid_provider_response`/`provider_error` → `502`, and everything else (`storage_error`, `config_error`, `transport_error`, an unmapped code) → `500`. FastAPI's own body validation is translated to the same envelope with `code = "invalid_request"` and status `422` — the status differs from the `400` map on purpose so a client can tell a malformed payload from a rejected request. Errors never include provider payloads or secrets (EC-02, EC-09). An exception that bypasses the typed `AssistantError` tree is logged with its traceback and returned as `code = "internal_error"` (status `500`) with the exception type/message and a short request id; the same id is in the `X-Request-ID` response header. This keeps an unexpected failure diagnosable from the client without leaking a Starlette plain-text page.
 

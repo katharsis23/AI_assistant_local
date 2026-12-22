@@ -23,6 +23,7 @@ code (ADR-026).
 | `deleteChat(id)` | `DELETE /chats/{id}` | `delete_chat` |
 | `history(id, limit=50)` | `GET /chats/{id}/messages?limit=` | `get_history` |
 | `send(id, personaId, text)` | `POST /chat` | `chat` |
+| — (not wired yet, B6) | `POST /chat/stream` (SSE) | — |
 | `listPersonas()` | `GET /personas` | `list_personas` |
 | `getPersona(id)` | `GET /personas/{id}` | `get_persona` |
 | `savePersona(p)` | `PUT /personas/{id}` | `save_persona` |
@@ -38,6 +39,12 @@ tool_events, warnings}`, `HealthReport {llm_ok, database_ok, retriever_ok,
 details}`, `MemoryEntry {id, persona_id, text, created_at}`. The UI derives a
 conversation label from `created_at`. `tool_events` and `warnings` belong to a
 turn, not to stored history, so they are shown only for the turn just sent.
+
+`POST /chat/stream` (B6) streams `ChatStreamEvent {type, text, tool_event,
+result, error}` Server-Sent Events; the DTO types are mirrored in `client.ts`,
+but the Tauri client keeps `POST /chat` because `http_uds.rs` buffers a whole
+response and sends `Connection: close`, so chunked SSE would need a transport
+rewrite. `DiagnosticsReport.streaming` reports the backend capability.
 
 ## Socket and errors
 

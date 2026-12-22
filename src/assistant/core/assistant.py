@@ -6,7 +6,7 @@ models. Errors are typed exceptions with stable codes.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from contextlib import AsyncExitStack
 
 from assistant.config.settings import Settings
@@ -33,6 +33,7 @@ from assistant.models import (
     Chat,
     ChatRequest,
     ChatResult,
+    ChatStreamEvent,
     DiagnosticsReport,
     HealthReport,
     MemoryEntry,
@@ -150,6 +151,18 @@ class Assistant:
     async def chat(self, request: ChatRequest) -> ChatResult:
         return await self._pipeline.run(request)
 
+    async def chat_stream(self, request: ChatRequest) -> AsyncIterator[ChatStreamEvent]:
+        """Start a streamed chat turn; pre-flight errors raise before it begins.
+
+        The returned iterator yields ``delta`` text fragments, one ``tool``
+        event per executed call and a closing ``done`` event carrying the same
+        persisted :class:`ChatResult` ``chat()`` returns (B6). A provider that
+        does not declare ``streaming`` raises
+        :class:`~assistant.errors.UnsupportedCapability` here, before any event
+        and before the user turn is stored.
+        """
+        return await self._pipeline.stream(request)
+
     async def create_chat(self, persona_id: str) -> Chat:
         return await self._controller.create_chat(persona_id)
 
@@ -219,6 +232,7 @@ class Assistant:
             api_key_configured=self._settings.llm.api_key is not None,
             tool_calling=capabilities.tool_calling,
             structured_output=capabilities.structured_output,
+            streaming=capabilities.streaming,
             context_window=capabilities.context_window,
             options=options,
             max_output_tokens=(
