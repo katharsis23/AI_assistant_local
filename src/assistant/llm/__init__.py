@@ -5,6 +5,13 @@ from assistant.llm.protocol import (
     LLMProvider,
     LLMRequest,
     LLMResponse,
+    LLMStreamEvent,
 )
 
-__all__ = ["LLMCapabilities", "LLMProvider", "LLMRequest", "LLMResponse"]
+__all__ = [
+    "LLMCapabilities",
+    "LLMProvider",
+    "LLMRequest",
+    "LLMResponse",
+    "LLMStreamEvent",
+]
