@@ -7,8 +7,9 @@
 
 use serde_json::{json, Value};
 use tauri::command;
+use tauri::ipc::Channel;
 
-use crate::http_uds::{request, ApiError};
+use crate::http_uds::{request, stream, ApiError};
 
 #[command(rename_all = "camelCase")]
 pub async fn health() -> Result<Value, ApiError> {
@@ -52,6 +53,22 @@ pub async fn chat(
 ) -> Result<Value, ApiError> {
     let body = json!({ "chat_id": chat_id, "persona_id": persona_id, "text": text });
     request("POST", "/chat", Some(&body)).await
+}
+
+/// Stream one chat turn (B6): every `ChatStreamEvent` frame is pushed to
+/// `on_event` as soon as it is read from the socket, and the command resolves
+/// when the turn finished. Errors — a pre-flight status or an `error` frame —
+/// reject with the shared `{code, message}` envelope, so the frontend keeps one
+/// error type.
+#[command(rename_all = "camelCase")]
+pub async fn chat_stream(
+    chat_id: Option<String>,
+    persona_id: String,
+    text: String,
+    on_event: Channel<Value>,
+) -> Result<(), ApiError> {
+    let body = json!({ "chat_id": chat_id, "persona_id": persona_id, "text": text });
+    stream("/chat/stream", &body, &on_event).await
 }
 
 #[command(rename_all = "camelCase")]

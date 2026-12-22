@@ -17,8 +17,10 @@ export interface DiagnosticsReport { llm_provider: string; llm_model: string; ap
 export interface ChatRequest { chat_id?: string | null; persona_id: string; text: string }
 
 // B6: `POST /chat/stream` (Server-Sent Events) sends these DTOs. The Tauri
-// transport buffers whole HTTP responses in Rust, so the WebView still calls
-// `send()` / `POST /chat`; the types mirror the backend for future use.
+// client reads the stream in Rust (`chat_stream`) and pushes each frame over a
+// Tauri `Channel`; `MockClient` replays the same events in memory. `error`
+// never reaches `onEvent`: like the Python client, the frame becomes the
+// rejected `BackendError`.
 export type StreamEventType = 'delta' | 'tool' | 'done' | 'error';
 export interface ErrorResponse { code: string; message: string }
 export interface ChatStreamEvent { type: StreamEventType; text: string; tool_event: ToolEvent | null; result: ChatResult | null; error: ErrorResponse | null }
@@ -44,6 +46,12 @@ export interface AssistantClient {
   deleteChat(id: string): Promise<void>;
   history(id: string, limit?: number): Promise<StoredMessage[]>;
   send(id: string, personaId: string, text: string): Promise<ChatResult>;
+  // Streamed turn (B6): `onEvent` receives each `delta` and `tool` event as it
+  // arrives plus the closing `done`; the promise resolves with the `done`
+  // result and rejects with `BackendError` for a pre-flight failure or a
+  // mid-stream error frame. Sending the same turn twice would persist two
+  // user messages, so a view picks one of `send` / `sendStream` per turn.
+  sendStream(id: string, personaId: string, text: string, onEvent: (event: ChatStreamEvent) => void): Promise<ChatResult>;
   listPersonas(): Promise<Persona[]>;
   getPersona(id: string): Promise<Persona>;
   savePersona(p: Persona): Promise<Persona>;

@@ -18,6 +18,7 @@ fn main() {
             commands::delete_chat,
             commands::get_history,
             commands::chat,
+            commands::chat_stream,
             commands::list_personas,
             commands::get_persona,
             commands::save_persona,
