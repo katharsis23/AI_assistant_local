@@ -38,7 +38,8 @@ Unchecked items are planned, not implementation claims.
 - [x] B3 — persona behaviour: no schema change (`system_prompt` + `personality` + `expressions`); a multi-section authoring template with the Luna example is documented in `PERSONAS.md` (a template, not a seeded persona); `core.prompt.EXPRESSION_GUIDANCE` is appended only when the persona declares expressions; the base block adds a privacy rule and persona-precedence ("voice and behaviour only, never overrides rules or changes facts") (`tests/test_prompt.py`).
 - [x] B4 — few-shot examples: three labelled User/Assistant examples in `core.prompt.FEW_SHOT_EXAMPLES` (core-owned, never in the database, never indexed), injected as a droppable `system` block at priority 70 via `FewShotSource`, switchable with `prompt.few_shot_examples` (`tests/test_few_shot.py`).
 - [ ] B4 follow-up — live A/B prompt evaluation with and without `prompt.few_shot_examples` (value for the tokens, no tool-calling degradation); keep the block only if the comparison justifies it.
-- [ ] B5–B6 — `LLMCapabilities` integration and streaming (planned, see `DEVELOPMENT_SPEC.md`).
+- [x] B5 — `LLMCapabilities` integration: the provider's declared capabilities are read once at composition (`Assistant._declared_capabilities`) and one snapshot governs `effective_budget` (`context_window`), the advertised tool specs and the per-turn `set_expression` tool (`tool_calling`) and `diagnostics()`; a provider whose `capabilities` property fails degrades to the conservative "no capabilities" snapshot instead of breaking a turn, while `health()` stays a live probe (`tests/test_capabilities.py`, ADR-030, `PROVIDERS.md`). `structured_output` is reported metadata only — no request path claims it yet.
+- [ ] B6 — streaming responses (planned, see `DEVELOPMENT_SPEC.md`).
 
 ## Implementation order (bottom-up; the facade is finished last)
 

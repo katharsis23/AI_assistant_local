@@ -94,7 +94,11 @@ class DeepseekLLMProvider(LLMProvider):
 
     @property
     def capabilities(self) -> LLMCapabilities:
-        """Declared by configuration; nothing is probed over the network."""
+        """Declared by configuration; nothing is probed over the network.
+
+        ``structured_output`` stays ``false``: the adapter has no
+        structured-output request path, so it never claims the capability.
+        """
         return LLMCapabilities(
             tool_calling=self._config.tool_calling,
             structured_output=False,

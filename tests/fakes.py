@@ -31,18 +31,24 @@ class FakeLLMProvider:
         *,
         script: Sequence[LLMResponse] | None = None,
         tool_calling: bool = False,
+        structured_output: bool = False,
         context_window: int | None = None,
     ) -> None:
         self.reply = reply
         self.script: list[LLMResponse] = list(script or [])
         self.tool_calling = tool_calling
+        self.structured_output = structured_output
         self.context_window = context_window
         self.requests: list[LLMRequest] = []
+        self.capability_reads = 0
 
     @property
     def capabilities(self) -> LLMCapabilities:
+        self.capability_reads += 1
         return LLMCapabilities(
-            tool_calling=self.tool_calling, context_window=self.context_window
+            tool_calling=self.tool_calling,
+            structured_output=self.structured_output,
+            context_window=self.context_window,
         )
 
     async def generate(self, request: LLMRequest) -> LLMResponse:
