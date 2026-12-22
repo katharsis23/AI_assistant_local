@@ -2,8 +2,10 @@
 
 Flow: validate → create/load state → persist user turn → build context →
 generate with a bounded tool loop → persist answer → index turn → resolve
-expression → return result. Tool schemas are advertised only when the provider
-reports tool calling. Each requested call is validated, executed with the turn's
+expression → return result. Tool schemas are advertised only when the provider's
+declared capabilities allow tool calling — the ``LLMCapabilities`` snapshot is
+resolved once at composition (B5) and shared with the budget and diagnostics.
+Each requested call is validated, executed with the turn's
 :class:`~assistant.tools.api.ToolContext` and reported as a ``ToolEvent``; tool
 failures never abort the turn (EC-04).
 """
@@ -18,7 +20,7 @@ from assistant.core.context import ContextBuilder
 from assistant.core.expression import ExpressionResolver
 from assistant.core.parameters import EffectiveBudget, effective_options
 from assistant.errors import InvalidRequest
-from assistant.llm.protocol import LLMProvider, LLMRequest, LLMResponse
+from assistant.llm.protocol import LLMCapabilities, LLMProvider, LLMRequest, LLMResponse
 from assistant.logging import get_logger
 from assistant.memory.service import MemoryService
 from assistant.models import (
@@ -55,6 +57,7 @@ class ChatPipeline:
         expression_resolver: ExpressionResolver,
         settings: Settings,
         budget: EffectiveBudget,
+        capabilities: LLMCapabilities,
     ) -> None:
         self._controller = controller
         self._memory = memory
@@ -66,6 +69,7 @@ class ChatPipeline:
         self._expression_resolver = expression_resolver
         self._settings = settings
         self._budget = budget
+        self._capabilities = capabilities
 
     async def run(self, request: ChatRequest) -> ChatResult:
         started = perf_counter()
@@ -94,9 +98,7 @@ class ChatPipeline:
         user_message = await self._controller.append_message(
             chat_id, Message(role=Role.user, content=request.text)
         )
-        specs = (
-            self._tool_registry.specs() if self._llm.capabilities.tool_calling else []
-        )
+        specs = self._tool_registry.specs() if self._capabilities.tool_calling else []
         expression_tool = self._expression_tool(state.persona)
         if expression_tool is not None:
             specs.append(_spec(expression_tool))
@@ -142,7 +144,7 @@ class ChatPipeline:
 
     def _expression_tool(self, persona: Persona) -> SetExpressionTool | None:
         """Build the per-turn expression tool, or ``None`` when it cannot help."""
-        if not persona.expressions or not self._llm.capabilities.tool_calling:
+        if not persona.expressions or not self._capabilities.tool_calling:
             return None
         return SetExpressionTool(persona)
 

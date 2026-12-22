@@ -75,17 +75,16 @@ class Assistant:
         self._tool_registry.register_all(tools)
         self._tool_executor = ToolExecutor(self._tool_registry)
         self._expression = ExpressionResolver()
+        # Capabilities are declared configuration, not a live probe: one
+        # snapshot governs the budget, the advertised tools and diagnostics (B5).
+        self._capabilities = self._declared_capabilities()
         # A provider may declare a smaller context window than the configured
         # budget; the smaller one wins and a window without room for context
         # fails here instead of on every turn (B2).
-        try:
-            context_window = llm.capabilities.context_window
-        except Exception:  # provider failure is data (EC-02)
-            context_window = None
         self._budget = effective_budget(
             context_budget_tokens=settings.context.context_budget_tokens,
             reserved_output_tokens=settings.context.reserved_output_tokens,
-            context_window=context_window,
+            context_window=self._capabilities.context_window,
         )
         sources: list[ContextSource] = [BasePromptSource(), PersonaSource()]
         if settings.prompt.few_shot_examples:
@@ -114,7 +113,23 @@ class Assistant:
             expression_resolver=self._expression,
             settings=settings,
             budget=self._budget,
+            capabilities=self._capabilities,
         )
+
+    def _declared_capabilities(self) -> LLMCapabilities:
+        """Read the provider's declared capabilities once, at composition (B5).
+
+        Capabilities come from configuration (ADR-022) and settings are
+        immutable during execution, so one snapshot is shared by the budget, the
+        pipeline and diagnostics. A provider that cannot report them degrades to
+        the conservative "no capabilities" case (EC-02) instead of failing a
+        turn; ``health()`` remains a live probe that reports the failure.
+        """
+        try:
+            return self._llm.capabilities
+        except Exception as exc:  # provider failure is data (EC-02)
+            logger.warning("could not read the LLM capabilities: %s", exc)
+            return LLMCapabilities()
 
     async def start(self) -> None:
         """Prepare the application: apply migrations and seed the default persona.
@@ -190,12 +205,10 @@ class Assistant:
         declared provider ``context_window``, the effective generation options
         with ``max_tokens`` aligned to the reserve, and the prompt switches. The
         API key appears only as ``api_key_configured``; provider config and
-        credentials are never serialised.
+        credentials are never serialised. The capabilities come from the same
+        snapshot that governs the pipeline (B5).
         """
-        try:
-            capabilities = self._llm.capabilities
-        except Exception:  # provider failure is data (EC-02)
-            capabilities = LLMCapabilities()
+        capabilities = self._capabilities
         options = effective_options(
             self._settings.llm.options,
             reserved_output_tokens=self._budget.reserved_output_tokens,
@@ -226,6 +239,9 @@ class Assistant:
     async def health(self) -> HealthReport:
         details: dict[str, str] = {}
 
+        # A live probe on purpose: unlike the composition snapshot (B5),
+        # ``health()`` reports the provider's state now, and a capability read
+        # that fails is data (EC-02), not an exception.
         try:
             _ = self._llm.capabilities
             llm_ok = True
