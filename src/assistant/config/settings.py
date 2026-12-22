@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, Field, SecretStr, field_validator
+from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import (
     BaseSettings,
     JsonConfigSettingsSource,
@@ -50,9 +50,37 @@ class RagSettings(BaseModel):
 
 
 class ContextSettings(BaseModel):
-    history_limit: int = 20
-    context_budget_tokens: int = 8192
-    reserved_output_tokens: int = 1024
+    """Context window, history window and the output reserve (B2).
+
+    The initial experiment values are an 8192-token window with a 2048-token
+    reserve, so the answer cap (``llm.options.max_tokens`` defaults to the
+    reserve) and the prompt room stay aligned. ``reserved_output_tokens`` must
+    leave positive room for context, so a reserve that consumes the whole window
+    is rejected at load time instead of failing every turn.
+    """
+
+    history_limit: int = Field(default=20, ge=0)
+    context_budget_tokens: int = Field(default=8192, ge=1)
+    reserved_output_tokens: int = Field(default=2048, ge=1)
+
+    @model_validator(mode="after")
+    def _reserve_leaves_room(self) -> ContextSettings:
+        if self.reserved_output_tokens >= self.context_budget_tokens:
+            raise ValueError(
+                "reserved_output_tokens must be smaller than context_budget_tokens"
+            )
+        return self
+
+
+class PromptSettings(BaseModel):
+    """Prompt composition switches (B4).
+
+    ``few_shot_examples`` toggles the core style examples block so a live A/B
+    run can compare with and without it; the block lives in core, never in the
+    database.
+    """
+
+    few_shot_examples: bool = True
 
 
 class ToolsSettings(BaseModel):
@@ -118,6 +146,7 @@ class Settings(BaseSettings):
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
     rag: RagSettings = Field(default_factory=RagSettings)
     context: ContextSettings = Field(default_factory=ContextSettings)
+    prompt: PromptSettings = Field(default_factory=PromptSettings)
     tools: ToolsSettings = Field(default_factory=ToolsSettings)
     transport: TransportSettings = Field(default_factory=TransportSettings)
 

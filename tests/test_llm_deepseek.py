@@ -208,6 +208,188 @@ async def test_tool_history_is_serialised_for_the_vendor() -> None:
     assert "stop" not in payload
 
 
+def _sse(*frames: dict[str, object]) -> str:
+    body = "".join(f"data: {json.dumps(frame)}\n\n" for frame in frames)
+    return f"{body}data: [DONE]\n\n"
+
+
+async def test_stream_assembles_sse_deltas_usage_and_tool_fragments() -> None:
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["payload"] = json.loads(request.content)
+        captured["authorization"] = request.headers.get("authorization")
+        return httpx.Response(
+            200,
+            text=_sse(
+                {
+                    "choices": [
+                        {
+                            "index": 0,
+                            "delta": {"content": "Hel"},
+                            "finish_reason": None,
+                        }
+                    ]
+                },
+                {
+                    "choices": [
+                        {
+                            "index": 0,
+                            "delta": {"content": "lo"},
+                            "finish_reason": None,
+                        }
+                    ]
+                },
+                {
+                    "choices": [
+                        {
+                            "index": 0,
+                            "delta": {
+                                "tool_calls": [
+                                    {
+                                        "index": 0,
+                                        "id": "call_abc",
+                                        "function": {
+                                            "name": "echo",
+                                            "arguments": '{"text": ',
+                                        },
+                                    }
+                                ]
+                            },
+                            "finish_reason": None,
+                        }
+                    ]
+                },
+                {
+                    "choices": [
+                        {
+                            "index": 0,
+                            "delta": {
+                                "tool_calls": [
+                                    {
+                                        "index": 0,
+                                        "function": {"arguments": '"hi"}'},
+                                    }
+                                ]
+                            },
+                            "finish_reason": None,
+                        }
+                    ]
+                },
+                {"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]},
+                {
+                    "choices": [],
+                    "usage": {
+                        "prompt_tokens": 4,
+                        "completion_tokens": 3,
+                        "total_tokens": 7,
+                    },
+                },
+            ),
+        )
+
+    provider = _provider(handler)
+    events = [event async for event in provider.stream(_request())]
+    await provider.aclose()
+
+    payload = captured["payload"]
+    assert isinstance(payload, dict)
+    assert payload["stream"] is True
+    assert payload["stream_options"] == {"include_usage": True}
+    assert captured["authorization"] == "Bearer test-key"
+    assert [event.delta for event in events] == ["Hel", "lo", ""]
+    final = events[-1]
+    assert final.done is True
+    assert final.finish_reason == "tool_calls"
+    assert final.usage is not None
+    assert final.usage.total_tokens == 7
+    assert final.tool_calls == [
+        ToolCall(id="call_abc", name="echo", arguments={"text": "hi"})
+    ]
+
+
+async def test_stream_falls_back_to_one_event_when_streaming_is_disabled() -> None:
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["payload"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "whole reply"}}]},
+        )
+
+    provider = _provider(
+        handler,
+        provider_config={
+            "url": "https://deepseek.test/v1",
+            "api_key_env": "ASSISTANT_TEST_DEEPSEEK_KEY",
+            "streaming": False,
+        },
+    )
+    assert provider.capabilities.streaming is False
+    events = [event async for event in provider.stream(_request())]
+    await provider.aclose()
+
+    payload = captured["payload"]
+    assert isinstance(payload, dict)
+    assert payload["stream"] is False
+    assert "stream_options" not in payload
+    assert [(event.delta, event.done) for event in events] == [("whole reply", True)]
+
+
+async def test_stream_unauthorised_is_a_provider_error_without_the_key() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"error": {"message": "Authentication Fails"}})
+
+    provider = _provider(handler)
+    try:
+        with pytest.raises(ProviderError) as excinfo:
+            _ = [event async for event in provider.stream(_request())]
+    finally:
+        await provider.aclose()
+
+    assert "401" in str(excinfo.value)
+    assert "test-key" not in str(excinfo.value)
+
+
+async def test_stream_malformed_tool_arguments_raise_invalid_provider_response() -> (
+    None
+):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            text=_sse(
+                {
+                    "choices": [
+                        {
+                            "index": 0,
+                            "delta": {
+                                "tool_calls": [
+                                    {
+                                        "index": 0,
+                                        "id": "call_abc",
+                                        "function": {
+                                            "name": "echo",
+                                            "arguments": "{not json",
+                                        },
+                                    }
+                                ]
+                            },
+                            "finish_reason": "tool_calls",
+                        }
+                    ]
+                }
+            ),
+        )
+
+    provider = _provider(handler)
+    try:
+        with pytest.raises(InvalidProviderResponse):
+            _ = [event async for event in provider.stream(_request())]
+    finally:
+        await provider.aclose()
+
+
 def test_missing_api_key_is_reported_at_startup(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

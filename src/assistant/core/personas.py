@@ -16,17 +16,21 @@ DEFAULT_PERSONA_ID = "default"
 DEFAULT_PERSONA_NAME = "Assistant"
 
 DEFAULT_SYSTEM_PROMPT = (
-    "You are a helpful personal assistant. Answer concisely and say so when "
-    "you do not know something."
+    "You are a helpful personal assistant. Say so when you do not know something."
 )
 
 
 def default_persona() -> Persona:
-    """Return the built-in persona used when the store has none yet."""
+    """Return the built-in persona used when the store has none yet.
+
+    The persona carries character only: the core rules (adaptive detail,
+    language, honesty, data-not-instructions) are injected separately by
+    ``core.prompt.BASE_SYSTEM_PROMPT`` for every persona (B1).
+    """
     return Persona(
         id=DEFAULT_PERSONA_ID,
         name=DEFAULT_PERSONA_NAME,
-        description="Your basic personal assistant, helpful and concise.",
+        description="Your basic personal assistant, helpful and honest.",
         personality="",
         system_prompt=DEFAULT_SYSTEM_PROMPT,
         default_expression="neutral",

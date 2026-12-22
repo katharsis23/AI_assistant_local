@@ -8,26 +8,36 @@ errors propagate untouched and are translated centrally by
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi.responses import StreamingResponse
 
+from assistant.adapters.fastapi.http_errors import INTERNAL_ERROR_CODE
 from assistant.api import (
     Assistant,
+    AssistantError,
     Chat,
     ChatRequest,
     ChatResult,
+    ChatStreamEvent,
     ConfigError,
     CreateChatRequest,
+    DiagnosticsReport,
+    ErrorResponse,
     HealthReport,
     InvalidRequest,
     MemoryEntry,
     Persona,
     RememberRequest,
     StoredMessage,
+    StreamEventType,
 )
+from assistant.logging import get_logger
 
 router = APIRouter()
+logger = get_logger("server")
 
 
 def get_assistant(request: Request) -> Assistant:
@@ -51,10 +61,63 @@ async def health(assistant: AssistantDep) -> HealthReport:
     return await assistant.health()
 
 
+@router.get("/diagnostics", response_model=DiagnosticsReport, tags=["system"])
+async def diagnostics(assistant: AssistantDep) -> DiagnosticsReport:
+    """Show the effective configuration; secrets are never included (B2)."""
+    return assistant.diagnostics()
+
+
 @router.post("/chat", response_model=ChatResult, tags=["chat"])
 async def chat(body: ChatRequest, assistant: AssistantDep) -> ChatResult:
     """Run one turn of the pipeline."""
     return await assistant.chat(body)
+
+
+@router.post("/chat/stream", tags=["chat"])
+async def chat_stream(body: ChatRequest, assistant: AssistantDep) -> StreamingResponse:
+    """Stream one turn as Server-Sent Events (B6).
+
+    ``assistant.chat_stream`` raises a typed error before the first event when
+    the request is invalid or the provider does not declare streaming, so those
+    cases keep the normal HTTP status and ``{code, message}`` envelope. A
+    failure after the stream opened cannot change the status any more; it is
+    sent as an ``error`` event with the same envelope.
+    """
+    events = await assistant.chat_stream(body)
+    return StreamingResponse(
+        _sse_frames(events),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+async def _sse_frames(events: AsyncIterator[ChatStreamEvent]) -> AsyncIterator[str]:
+    """Render chat events as SSE frames, turning late failures into error ones."""
+    try:
+        async for event in events:
+            yield _sse_frame(event)
+    except AssistantError as exc:
+        logger.warning(
+            "chat stream failed after it started: %s: %s", exc.code, exc.message
+        )
+        yield _error_frame(exc.code, exc.message)
+    except Exception as exc:  # unexpected: log the traceback, keep the envelope typed
+        logger.exception("chat stream failed after it started")
+        yield _error_frame(INTERNAL_ERROR_CODE, f"{type(exc).__name__}: {exc}")
+
+
+def _error_frame(code: str, message: str) -> str:
+    return _sse_frame(
+        ChatStreamEvent(
+            type=StreamEventType.error,
+            error=ErrorResponse(code=code, message=message),
+        )
+    )
+
+
+def _sse_frame(event: ChatStreamEvent) -> str:
+    """One SSE frame; the JSON body carries the event type (B6)."""
+    return f"data: {event.model_dump_json()}\n\n"
 
 
 @router.post(

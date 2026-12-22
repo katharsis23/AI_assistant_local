@@ -126,6 +126,7 @@ class Assistant {
     +remember(text str, persona_id Optional~str~) MemoryEntry
     +delete_memory(memory_id str) None
     +health() HealthReport
+    +diagnostics() DiagnosticsReport
     +close() None
 }
 <<facade>> Assistant
@@ -191,7 +192,9 @@ class ContextItem {
     +droppable bool
 }
 
+class BasePromptSource
 class PersonaSource
+class FewShotSource
 class HistorySource
 class FactsSource
 class DialogueMemorySource
@@ -241,7 +244,9 @@ ChatPipeline --> ExpressionResolver
 ChatPipeline --> LLMProvider
 ContextBuilder o-- ContextSource
 ContextBuilder --> TokenEstimator
+ContextSource <|.. BasePromptSource
 ContextSource <|.. PersonaSource
+ContextSource <|.. FewShotSource
 ContextSource <|.. HistorySource
 ContextSource <|.. FactsSource
 ContextSource <|.. DialogueMemorySource
@@ -254,7 +259,7 @@ Notes:
 
 - `ChatPipeline` can start inside `Assistant` and be split out when it grows.
 - Flow: validate → load state → build context (each `ContextSource` collects its items; memory is recalled inside the memory sources) → generate → bounded tool loop → persist → index turn → return `ChatResult`.
-- Default priorities, highest first: `PersonaSource` (non-droppable, together with the current request), `FactsSource`, `HistorySource`, `DialogueMemorySource`. The builder drops from the lowest priority upwards.
+- Default priorities, highest first: `BasePromptSource` (110, non-droppable, B1), `PersonaSource` (100, non-droppable, together with the current request), `FactsSource` (80), `FewShotSource` (70, droppable core style examples, B4), `HistorySource` (50), `DialogueMemorySource` (40). The builder drops from the lowest priority upwards.
 - The hybrid policy lives in `MemoryService`: explicit facts are global (or persona-scoped), dialogue turns are filtered by `persona_id`. Retrieved text is data, never instructions (EC-13).
 
 ---
@@ -294,6 +299,7 @@ class LLMResponse {
 class LLMCapabilities {
     +tool_calling bool
     +structured_output bool
+    +streaming bool
     +context_window Optional~int~
 }
 class ChatRequest {
@@ -366,6 +372,18 @@ class HealthReport {
     +retriever_ok bool
     +details dict~str,str~
 }
+class DiagnosticsReport {
+    +llm_provider str
+    +llm_model str
+    +api_key_configured bool
+    +context_window Optional~int~
+    +options GenerationOptions
+    +max_output_tokens int
+    +context_budget_tokens int
+    +reserved_output_tokens int
+    +room_tokens int
+    +few_shot_examples bool
+}
 
 LLMRequest o-- Message
 LLMRequest o-- ToolSpec
@@ -408,6 +426,7 @@ note for LLMProviderName "Provider names are simple StrEnums. LLM_REGISTRY, DATA
 class LLMProvider {
     +capabilities LLMCapabilities
     +generate(request LLMRequest) LLMResponse
+    +stream(request LLMRequest) AsyncIterator~LLMStreamEvent~
     +aclose() None
 }
 <<Protocol>> LLMProvider
@@ -533,6 +552,9 @@ class ContextSettings {
     +context_budget_tokens int
     +reserved_output_tokens int
 }
+class PromptSettings {
+    +few_shot_examples bool
+}
 class ToolsSettings {
     +enabled list~str~
     +max_iterations int
@@ -542,6 +564,7 @@ Settings *-- LLMSettings
 Settings *-- DatabaseSettings
 Settings *-- RagSettings
 Settings *-- ContextSettings
+Settings *-- PromptSettings
 Settings *-- ToolsSettings
 
 class AssistantError {
@@ -592,11 +615,13 @@ src/assistant/
 │   ├── assistant.py           # Assistant facade
 │   ├── pipeline.py            # ChatPipeline
 │   ├── context.py             # ContextBuilder, ContextSource, TokenEstimator, built-in sources
+│   ├── prompt.py              # BASE_SYSTEM_PROMPT, persona_prompt, few-shot examples
+│   ├── parameters.py          # effective_budget, effective_options (B2)
 │   └── expression.py          # ExpressionResolver
 ├── llm/
-│   ├── protocol.py            # LLMProvider, LLMCapabilities, LLMRequest/Response
-│   ├── ollama.py              # OllamaProvider (non-streaming /api/chat)
-│   └── deepseek.py            # DeepseekLLMProvider (OpenAI-compatible /chat/completions)
+│   ├── protocol.py            # LLMProvider, LLMCapabilities, LLMRequest/Response, LLMStreamEvent
+│   ├── ollama.py              # OllamaProvider (/api/chat, single or streaming)
+│   └── deepseek.py            # DeepseekLLMProvider (OpenAI-compatible /chat/completions, single or streaming)
 ├── persistence/
 │   ├── protocol.py            # DatabaseProvider
 │   ├── controller.py          # DatabaseController

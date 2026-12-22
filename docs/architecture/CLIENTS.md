@@ -12,7 +12,9 @@ Every client exposes the same operations as the `Assistant` facade:
 | Client operation | HTTP route | Tauri command | Python |
 |---|---|---|---|
 | `health()` | `GET /health` | `health` | `ClientAdapter.health` |
+| `diagnostics()` | `GET /diagnostics` | `diagnostics` | `ClientAdapter.diagnostics` |
 | `chat(ChatRequest)` / `send(...)` | `POST /chat` | `chat` | `ClientAdapter.chat` |
+| `chat_stream(ChatRequest)` (B6) | `POST /chat/stream` (SSE) | `chat_stream` (Tauri `Channel`) | `ClientAdapter.chat_stream` |
 | `createChat(personaId)` | `POST /chats` | `create_chat` | `ClientAdapter.create_chat` |
 | `listChats()` | `GET /chats` | `list_chats` | `ClientAdapter.list_chats` |
 | `getHistory(chatId, limit)` | `GET /chats/{id}/messages` | `get_history` | `ClientAdapter.get_history` |
@@ -25,12 +27,25 @@ Every client exposes the same operations as the `Assistant` facade:
 | `deleteMemory(id)` | `DELETE /memories/{id}` | `delete_memory` | `ClientAdapter.delete_memory` |
 
 **The DTOs are the shared vocabulary**, not only the method names: `Persona`,
-`Chat`, `StoredMessage`, `Message`, `ChatResult`, `MemoryEntry`, `HealthReport`
-and `ErrorResponse`. The Pydantic models in `src/assistant/models.py` are the
+`Chat`, `StoredMessage`, `Message`, `ChatResult`, `MemoryEntry`, `HealthReport`,
+`DiagnosticsReport`, `GenerationOptions`, `ErrorResponse` and, for streamed
+turns, `ChatStreamEvent` with `StreamEventType` (`delta`/`tool`/`done`/`error`).
+The Pydantic models in `src/assistant/models.py` are the
 source of truth; `src/assistant/api/__init__.py` re-exports them, the TypeScript
 interface in `assistant-tauri/src/client.ts` mirrors them field for field, and
 the Rust commands pass the same JSON through without renaming. A view imports
 the contract and the DTO types only.
+
+**Streaming (B6).** `chat_stream` is an additive operation on the same contract:
+the Python `ClientAdapter.chat_stream` reads the SSE frames of
+`POST /chat/stream`, and the Tauri `sendStream(id, personaId, text, onEvent)`
+does the same across the socket — the `chat_stream` command decodes the chunked
+body as it arrives in Rust and pushes every frame over a Tauri `Channel`, so
+the view renders deltas while the model is generating. Pre-flight failures
+raise (or reject) before the first event; an `error` frame becomes the typed
+exception instead of an event. `chat()` / `send()` stay the non-streaming call,
+the backend never branches on the client, and `POST /chat` keeps working for a
+provider whose declared `streaming` capability is false.
 
 **The wire interface** is FastAPI over the local Unix domain socket (ADR-023):
 JSON request/response bodies, the shared `{code, message}` error envelope, and

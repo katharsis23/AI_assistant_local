@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from typing import Any
 from uuid import uuid4
 
 from pydantic import BaseModel
 
 from assistant.config.settings import Settings, load_settings
-from assistant.llm.protocol import LLMCapabilities, LLMRequest, LLMResponse
+from assistant.llm.protocol import (
+    LLMCapabilities,
+    LLMRequest,
+    LLMResponse,
+    LLMStreamEvent,
+)
 from assistant.models import (
     Chat,
     MemoryEntry,
@@ -31,21 +36,56 @@ class FakeLLMProvider:
         *,
         script: Sequence[LLMResponse] | None = None,
         tool_calling: bool = False,
+        structured_output: bool = False,
+        streaming: bool = False,
+        context_window: int | None = None,
+        chunk_size: int | None = None,
     ) -> None:
         self.reply = reply
         self.script: list[LLMResponse] = list(script or [])
         self.tool_calling = tool_calling
+        self.structured_output = structured_output
+        self.streaming = streaming
+        self.context_window = context_window
+        self.chunk_size = chunk_size
         self.requests: list[LLMRequest] = []
+        self.capability_reads = 0
 
     @property
     def capabilities(self) -> LLMCapabilities:
-        return LLMCapabilities(tool_calling=self.tool_calling)
+        self.capability_reads += 1
+        return LLMCapabilities(
+            tool_calling=self.tool_calling,
+            structured_output=self.structured_output,
+            streaming=self.streaming,
+            context_window=self.context_window,
+        )
 
-    async def generate(self, request: LLMRequest) -> LLMResponse:
-        self.requests.append(request)
+    def _next_response(self) -> LLMResponse:
         if self.script:
             return self.script.pop(0)
         return LLMResponse(message=Message(role=Role.assistant, content=self.reply))
+
+    async def generate(self, request: LLMRequest) -> LLMResponse:
+        self.requests.append(request)
+        return self._next_response()
+
+    async def stream(self, request: LLMRequest) -> AsyncIterator[LLMStreamEvent]:
+        """Yield the next scripted reply as deltas, then the closing event."""
+        self.requests.append(request)
+        response = self._next_response()
+        text = response.message.content
+        if self.chunk_size:
+            for start in range(0, len(text), self.chunk_size):
+                yield LLMStreamEvent(delta=text[start : start + self.chunk_size])
+        elif text:
+            yield LLMStreamEvent(delta=text)
+        yield LLMStreamEvent(
+            tool_calls=response.message.tool_calls,
+            finish_reason=response.finish_reason,
+            usage=response.usage,
+            done=True,
+        )
 
     async def aclose(self) -> None:
         return None

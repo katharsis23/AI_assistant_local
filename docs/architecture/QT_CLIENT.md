@@ -20,7 +20,9 @@ regenerate, branch), personas and expression images, one persona per chat,
 memory inspection/deletion, client-side settings and theming, a side-panel
 window.
 
-Out of scope for this step (recorded in `TODO.md`): streaming; a
+Out of scope for this step (recorded in `TODO.md`): streaming in the Qt bridge
+(`ClientAdapter.chat_stream` already streams at the transport level, wiring it
+into `QmlBridge` is a B6 follow-up); a
 fullscreen/side-view switcher; a custom theme editor; the backend operations
 behind message edit/delete/regenerate/branch (§11 specifies them); memory
 editing (ADR-017).
@@ -114,7 +116,8 @@ class AssistantClient:
 ```
 
 - One owned `httpx.AsyncClient`, closed by `__aexit__`/`aclose()`; a single
-  timeout policy aligned with the pipeline (non-streaming).
+  timeout policy aligned with the pipeline (60 s per exchange; `chat_stream`
+  uses the same value, and the bridge does not consume it yet).
 - Response handling: a 2xx body is parsed into the declared DTO; a non-2xx or
   an `ErrorResponse` body raises the matching `AssistantError` subclass by
   stable `code` (`assistant.errors`), falling back to a generic

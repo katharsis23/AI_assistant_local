@@ -12,11 +12,13 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             commands::health,
+            commands::diagnostics,
             commands::list_chats,
             commands::create_chat,
             commands::delete_chat,
             commands::get_history,
             commands::chat,
+            commands::chat_stream,
             commands::list_personas,
             commands::get_persona,
             commands::save_persona,

@@ -11,6 +11,7 @@ import {
   type MemoryEntry,
   type Persona,
   type StoredMessage,
+  type ToolEvent,
 } from './client';
 import { createClient } from './clientFactory';
 import icon0 from 'lucide-static/icons/sparkles.svg?raw';
@@ -33,7 +34,7 @@ import icon16 from 'lucide-static/icons/arrow-up.svg?raw';
 import icon17 from 'lucide-static/icons/image.svg?raw';
 import icon18 from 'lucide-static/icons/maximize-2.svg?raw';
 
-type ViewMessage = StoredMessage & { tool_events?: unknown[]; warnings?: string[] };
+type ViewMessage = StoredMessage & { tool_events?: ToolEvent[]; warnings?: string[] };
 type Page = 'chat' | 'history' | 'personas' | 'memory' | 'settings';
 type PersonaTextField = 'description' | 'personality' | 'system_prompt';
 
@@ -86,6 +87,12 @@ let messages: ViewMessage[] = [];
 let memories: MemoryEntry[] = [];
 let active = '';
 let busy = false;
+// The turn currently streaming (B6): text and tool events accumulate here until
+// the closing `done` refreshes the persisted history.
+let streamChat = '';
+let streamText = '';
+let streamTools: ToolEvent[] = [];
+let frame = 0;
 let collapsed = false;
 let expression = '';
 let error = '';
@@ -109,6 +116,8 @@ const LONG_FIELDS: PersonaTextField[] = ['description', 'personality', 'system_p
 
 const btn = (action: string, iconName: string, label: string, extra = ''): string =>
   `<button data-action="${action}" title="${esc(label)}" aria-label="${esc(label)}" ${extra}>${icon(iconName)}<span>${esc(label)}</span></button>`;
+const toolLine = (event: ToolEvent): string =>
+  `${esc(event.tool_name)}${event.summary ? ` · ${esc(event.summary)}` : ''}`;
 const current = (): Chat | undefined => chats.find((chat) => chat.id === active);
 const persona = (): Persona | undefined => personas.find((item) => item.id === current()?.persona_id);
 const chatLabel = (chat?: Chat): string =>
@@ -134,7 +143,7 @@ function renderChat(activePersona: Persona | undefined): string {
     .map((message, index) => {
       const label = message.message.role === 'user' ? 'YOU' : esc(activePersona?.name || 'ASSISTANT');
       const tools = (message.tool_events || [])
-        .map((event) => `<div class="tool">${icon('check-circle')} ${esc(typeof event === 'string' ? event : JSON.stringify(event))}</div>`)
+        .map((event) => `<div class="tool">${icon('check-circle')} ${toolLine(event)}</div>`)
         .join('');
       const warnings = (message.warnings || []).map((warning) => `<div class="error">${esc(warning)}</div>`).join('');
       const actions =
@@ -147,7 +156,13 @@ function renderChat(activePersona: Persona | undefined): string {
       return `<article class="message ${message.message.role}"><small>${label}</small><div class="bubble markdown">${md(message.message.content)}${tools}${warnings}</div><div class="actions">${actions}</div></article>`;
     })
     .join('');
-  return `<section class="hero ${collapsed ? 'compact' : ''}"><div class="art">${portrait}</div><div class="hero-copy"><small>YOUR COMPANION</small><h1>${esc(activePersona?.name || 'Assistant')}<span class="dot">.</span></h1><p>${esc(activePersona?.description || 'Start a conversation')}</p></div>${btn('collapse', collapsed ? 'chevron-down' : 'chevron-up', 'Toggle portrait', 'class="collapse icon-only"')}</section><div class="sectionline"><span>${esc(chatLabel(current()))}</span>${btn('nav:history', 'plus', 'New chat', 'class="icon-only"')}</div><div class="messages" aria-live="polite">${history}${busy ? '<p class="thinking">Thinking<span>…</span></p>' : ''}</div><form id="composer"><textarea name="message" placeholder="Message your companion…" ${busy || !active ? 'disabled' : ''}>${esc(draft)}</textarea><div class="composebar"><small>LOCAL SESSION · MARKDOWN</small><button class="primary icon-only" aria-label="Send" ${busy || !active ? 'disabled' : ''}>${icon('arrow-up')}</button></div></form>`;
+  // The reply is rendered from the deltas while it streams; the closing `done`
+  // replaces it with the persisted history.
+  const streaming = streamChat === active && (streamText !== '' || streamTools.length > 0);
+  const pending = streaming
+    ? `<article class="message assistant"><small>${esc(activePersona?.name || 'ASSISTANT')}</small><div class="bubble markdown">${md(streamText)}${streamTools.map((event) => `<div class="tool">${icon('check-circle')} ${toolLine(event)}</div>`).join('')}</div></article>`
+    : '';
+  return `<section class="hero ${collapsed ? 'compact' : ''}"><div class="art">${portrait}</div><div class="hero-copy"><small>YOUR COMPANION</small><h1>${esc(activePersona?.name || 'Assistant')}<span class="dot">.</span></h1><p>${esc(activePersona?.description || 'Start a conversation')}</p></div>${btn('collapse', collapsed ? 'chevron-down' : 'chevron-up', 'Toggle portrait', 'class="collapse icon-only"')}</section><div class="sectionline"><span>${esc(chatLabel(current()))}</span>${btn('nav:history', 'plus', 'New chat', 'class="icon-only"')}</div><div class="messages" aria-live="polite">${history}${pending}${busy && !streaming ? '<p class="thinking">Thinking<span>…</span></p>' : ''}</div><form id="composer"><textarea name="message" placeholder="Message your companion…" ${busy || !active ? 'disabled' : ''}>${esc(draft)}</textarea><div class="composebar"><small>LOCAL SESSION · MARKDOWN</small><button class="primary icon-only" aria-label="Send" ${busy || !active ? 'disabled' : ''}>${icon('arrow-up')}</button></div></form>`;
 }
 
 function renderHistory(): string {
@@ -237,6 +252,16 @@ function render(): void {
   });
   const list = app.querySelector<HTMLElement>('.messages');
   if (list) list.scrollTop = list.scrollHeight;
+}
+
+// A streamed turn delivers many deltas per second; one render per animation
+// frame keeps the Markdown pass cheap without visibly delaying the text.
+function scheduleRender(): void {
+  if (frame) return;
+  frame = requestAnimationFrame(() => {
+    frame = 0;
+    render();
+  });
 }
 
 function startPersona(source: Persona): void {
@@ -482,6 +507,9 @@ app.addEventListener('submit', (event) => {
       const personaId = chat.persona_id;
       draft = '';
       busy = true;
+      streamChat = chatId;
+      streamText = '';
+      streamTools = [];
       messages.push({
         id: 'pending',
         chat_id: chatId,
@@ -490,7 +518,15 @@ app.addEventListener('submit', (event) => {
       });
       render();
       try {
-        const turn = await client.send(chatId, personaId, text);
+        const turn = await client.sendStream(chatId, personaId, text, (event) => {
+          if (event.type === 'delta') {
+            streamText += event.text;
+            scheduleRender();
+          } else if (event.type === 'tool' && event.tool_event) {
+            streamTools.push(event.tool_event);
+            scheduleRender();
+          }
+        });
         if (active === chatId) {
           expression = turn.expression?.image_ref || expression;
           messages = (await client.history(chatId)).map((stored) =>
@@ -501,6 +537,9 @@ app.addEventListener('submit', (event) => {
         }
       } finally {
         busy = false;
+        streamChat = '';
+        streamText = '';
+        streamTools = [];
         render();
       }
     } else if (form.id === 'newchat') {

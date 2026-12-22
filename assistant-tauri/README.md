@@ -15,7 +15,7 @@ Tauri 2 + vanilla TypeScript + HTML/CSS. WebKitGTK 4.1 on Linux. No Chromium run
 
 ## Backend connection
 
-Inside Tauri, `src/tauriClient.ts` calls Rust commands that speak HTTP over the backend's Unix domain socket (ADR-023). `python -m assistant.adapters.fastapi` starts the API; `fish ../scripts/dev.fish` starts it together with the native client. The client resolves the socket like the server: `ASSISTANT_TRANSPORT__SOCKET_PATH` (the backend's `transport.socket_path`) → `ASSISTANT_SOCKET_PATH` (app alias) → `$XDG_RUNTIME_DIR/assistant/api.sock` → `/tmp/assistant-<uid>/api.sock`; the dev script exports both variables. Build the native side from this directory with `nix-shell` (it imports `dependencies.nix`, so GTK/WebKit stay out of the global shell). Errors from the API arrive as `BackendError` carrying the backend's `code` and `message`. See CONTRACT.md.
+Inside Tauri, `src/tauriClient.ts` calls Rust commands that speak HTTP over the backend's Unix domain socket (ADR-023). `python -m assistant.adapters.fastapi` starts the API; `fish ../scripts/dev.fish` starts it together with the native client. The client resolves the socket like the server: `ASSISTANT_TRANSPORT__SOCKET_PATH` (the backend's `transport.socket_path`) → `ASSISTANT_SOCKET_PATH` (app alias) → `$XDG_RUNTIME_DIR/assistant/api.sock` → `/tmp/assistant-<uid>/api.sock`; the dev script exports both variables. Build the native side from this directory with `nix-shell` (it imports `dependencies.nix`, so GTK/WebKit stay out of the global shell). Errors from the API arrive as `BackendError` carrying the backend's `code` and `message`. Chat turns stream: `sendStream` calls the `chat_stream` command with a Tauri `Channel`, Rust decodes the chunked `POST /chat/stream` response as it arrives and pushes every `delta`/`tool` frame to the WebView, and the closing `done` frame resolves the promise (an `error` frame or a pre-flight `400`/`501` rejects instead). See CONTRACT.md.
 
 ## Layer shell
 
@@ -31,4 +31,4 @@ The native UDS client is implemented, but no native build or WebKit runtime test
 
 ## Logging
 
-Rust prints one `[transport]` line per UDS exchange (status and duration) to the `tauri dev` terminal; the TypeScript client logs command timings and errors to the WebView console. Neither side logs message text. Backend logging (request ids, LLM, database) is described in the root README.
+Rust prints one `[transport]` line per UDS exchange (status and duration; a streamed turn adds its event count) to the `tauri dev` terminal; the TypeScript client logs command timings and errors to the WebView console. Neither side logs message text. Backend logging (request ids, LLM, database) is described in the root README.
