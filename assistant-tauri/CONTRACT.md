@@ -10,7 +10,7 @@ code (ADR-026).
 | Factory | `src/clientFactory.ts` | `createClient()` picks `TauriClient` inside Tauri, `MockClient` in a plain browser |
 | Native | `src/tauriClient.ts` | Implements the contract with `invoke()` commands and maps `{code, message}` to `BackendError` |
 | Mock | `src/mockClient.ts` | In-memory preview with the same DTOs |
-| Rust | `src-tauri/src/commands.rs`, `http_uds.rs` | Thin commands plus HTTP/1.1 over the Unix socket |
+| Rust | `src-tauri/src/commands.rs`, `http_uds.rs` | Thin commands plus HTTP/1.1 over the Unix socket (buffered responses and the incremental chunked/SSE reader behind `chat_stream`) |
 
 ## Methods → HTTP → Tauri command
 
@@ -23,7 +23,7 @@ code (ADR-026).
 | `deleteChat(id)` | `DELETE /chats/{id}` | `delete_chat` |
 | `history(id, limit=50)` | `GET /chats/{id}/messages?limit=` | `get_history` |
 | `send(id, personaId, text)` | `POST /chat` | `chat` |
-| — (not wired yet, B6) | `POST /chat/stream` (SSE) | — |
+| `sendStream(id, personaId, text, onEvent)` | `POST /chat/stream` (SSE) | `chat_stream` |
 | `listPersonas()` | `GET /personas` | `list_personas` |
 | `getPersona(id)` | `GET /personas/{id}` | `get_persona` |
 | `savePersona(p)` | `PUT /personas/{id}` | `save_persona` |
@@ -41,10 +41,18 @@ conversation label from `created_at`. `tool_events` and `warnings` belong to a
 turn, not to stored history, so they are shown only for the turn just sent.
 
 `POST /chat/stream` (B6) streams `ChatStreamEvent {type, text, tool_event,
-result, error}` Server-Sent Events; the DTO types are mirrored in `client.ts`,
-but the Tauri client keeps `POST /chat` because `http_uds.rs` buffers a whole
-response and sends `Connection: close`, so chunked SSE would need a transport
-rewrite. `DiagnosticsReport.streaming` reports the backend capability.
+result, error}` Server-Sent Events and the Tauri client renders them as they
+arrive. `sendStream(id, personaId, text, onEvent)` passes a Tauri `Channel` as
+`onEvent`; the `chat_stream` command reads the chunked response incrementally
+in Rust (`http_uds::stream`) and pushes every frame, so `onEvent` sees each
+`delta` and `tool` event while the turn is still generating and the closing
+`done`. The promise resolves with the `done` result and rejects with
+`BackendError` for a pre-flight status (`400`/`501`/…) or a mid-stream `error`
+frame — that frame becomes the rejected error instead of an event, like the
+Python client — and a stream that ends before `done` is rejected as
+`transport_error`. `send()` / `POST /chat` stay the non-streaming call; a view
+picks one per turn, and `MockClient.sendStream` replays the same events in
+memory. `DiagnosticsReport.streaming` reports the backend capability.
 
 ## Socket and errors
 
@@ -66,10 +74,14 @@ matching traceback is in the backend log.
 
 Rust logs every exchange to stderr as one line, visible in the `tauri dev`
 terminal: `[transport] POST /chat -> 200 (12.3 ms)` on success and
-`[transport] POST /chat !! memory_index_error: … (…)` on failure. It logs the
-method, path, status and duration only — never the request body or the response
-body. `tauriClient.ts` logs `[client] <command> ok (…)` with `console.debug` and
-failures with `console.error`, which appear in the WebView developer console.
+`[transport] POST /chat !! memory_index_error: … (…)` on failure. A streamed
+turn is written once, when the stream ends: `[transport] POST /chat/stream ->
+200 (812.4 ms, 45 events)`, with the whole turn's duration and the number of
+forwarded frames (a failure logs the same `!! code: message` line). It logs the
+method, path, status, duration and count only — never the request body or the
+response body. `tauriClient.ts` logs `[client] <command> ok (…)` with
+`console.debug` (`chat_stream` adds its event count) and failures with
+`console.error`, which appear in the WebView developer console.
 The backend side (request ids, LLM and database tags) is described in the root
 README `Logging` section.
 

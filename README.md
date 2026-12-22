@@ -195,7 +195,9 @@ logger name, and `INFO` never contains prompts, replies, arguments or secrets:
 `ASSISTANT_LOG_LEVEL=DEBUG` (or `configure_logging("DEBUG")`) adds truncated
 prompt/reply previews and per-operation timings. Treat it as a local debugging
 mode: prompts may contain personal data. In the Tauri client the Rust transport
-prints `[transport] POST /chat -> 200 (…)` to the `tauri dev` terminal and the
+prints `[transport] POST /chat -> 200 (…)` to the `tauri dev` terminal (a
+streamed turn logs `[transport] POST /chat/stream -> 200 (… ms, N events)` once
+the stream ends) and the
 TypeScript client logs `[client]` command timings to the WebView console.
 
 An unexpected exception no longer becomes a bare `500 Internal Server Error`: it
