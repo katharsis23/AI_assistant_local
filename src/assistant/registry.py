@@ -27,6 +27,8 @@ class LLMProviderName(StrEnum):
 
     ollama = "ollama"
     deepseek = "deepseek"
+    gemini = "gemini"
+    llama_cpp = "llama_cpp"
 
 
 class DatabaseProviderName(StrEnum):

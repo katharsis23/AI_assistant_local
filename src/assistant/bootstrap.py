@@ -19,6 +19,8 @@ from contextlib import AsyncExitStack
 from assistant.config.settings import Settings, load_settings
 from assistant.core.assistant import Assistant
 from assistant.llm.deepseek import DeepseekLLMProvider
+from assistant.llm.gemini import GeminiLLMProvider
+from assistant.llm.llama_cpp import LlamaCppProvider
 from assistant.llm.ollama import OllamaProvider
 from assistant.logging import get_logger
 from assistant.memory.rag_adapter import RagRetriever
@@ -45,6 +47,8 @@ logger = get_logger("core")
 LLM_REGISTRY: dict[LLMProviderName, LLMFactory] = {
     LLMProviderName.ollama: OllamaProvider,
     LLMProviderName.deepseek: DeepseekLLMProvider,
+    LLMProviderName.gemini: GeminiLLMProvider,
+    LLMProviderName.llama_cpp: LlamaCppProvider,
 }
 
 DATABASE_REGISTRY: dict[DatabaseProviderName, DatabaseFactory] = {
